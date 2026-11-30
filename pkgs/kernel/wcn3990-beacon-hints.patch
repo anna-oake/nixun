@@ -1,0 +1,22 @@
+Subject: wifi: ath10k: refresh WCN3990 channel flags after beacon hints
+
+WCN3990 firmware needs an updated channel list when cfg80211 permits
+active scanning following a beacon hint. This lets directed scans find
+hidden 5 GHz networks while the client uses the world regulatory domain.
+
+Based on Abhishek Kumar's upstream proposal, limited to WCN3990.
+Link: https://lists.openwall.net/netdev/2023/06/29/15
+
+--- a/drivers/net/wireless/ath/ath10k/mac.c
++++ b/drivers/net/wireless/ath/ath10k/mac.c
+@@ -10094,6 +10094,10 @@
+ 	ar->hw->wiphy->features |= NL80211_FEATURE_STATIC_SMPS;
+ 	ar->hw->wiphy->flags |= WIPHY_FLAG_IBSS_RSN;
+ 
++	/* Forward cfg80211 beacon-hint channel changes to WCN3990 firmware. */
++	if (ar->hw_rev == ATH10K_HW_WCN3990)
++		ar->hw->wiphy->flags |= WIPHY_FLAG_CHANNEL_CHANGE_ON_BEACON;
++
+ 	if (ar->ht_cap_info & WMI_HT_CAP_DYNAMIC_SMPS)
+ 		ar->hw->wiphy->features |= NL80211_FEATURE_DYNAMIC_SMPS;
+ 

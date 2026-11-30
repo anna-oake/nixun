@@ -1,0 +1,43 @@
+--- a/src/drivers.h
++++ b/src/drivers.h
+@@ -154,6 +154,7 @@
+ extern SensorDriver input_accel;
+ extern SensorDriver fake_compass;
+ extern SensorDriver fake_light;
++extern SensorDriver xun_camera_light;
+ extern SensorDriver iio_poll_light;
+ extern SensorDriver hwmon_light;
+ extern SensorDriver iio_buffer_light;
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -30,6 +30,7 @@
+   'drv-input-accel.c',
+   'drv-fake-compass.c',
+   'drv-fake-light.c',
++  'drv-xun-camera-light.c',
+   'drv-iio-poll-light.c',
+   'drv-hwmon-light.c',
+   'drv-iio-buffer-light.c',
+--- a/src/iio-sensor-proxy.c
++++ b/src/iio-sensor-proxy.c
+@@ -76,6 +76,7 @@
+ 	&hwmon_light,
+ 	&fake_compass,
+ 	&fake_light,
++	&xun_camera_light,
+ 	&iio_buffer_compass,
+ 	&iio_poll_proximity,
+ 	&input_proximity,
+@@ -901,6 +901,12 @@
+ 	SensorData *data = user_data;
+ 	LightReadings *readings = (LightReadings *) readings_data;
+ 
++	/* A busy camera can fail to provide a sample. Keep the last reading. */
++	if (!readings) {
++		maybe_notify_sensor_startup_finished (data, DRIVER_TYPE_LIGHT);
++		return;
++	}
++
+ 	//FIXME handle errors
+ 	g_debug ("Light level sent by driver (quirk applied): %lf (unit: %s)",
+ 		 readings->level, data->uses_lux ? "lux" : "vendor");

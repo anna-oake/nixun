@@ -104,6 +104,7 @@ stdenvNoCC.mkDerivation {
     install -Dm644 ${ath10k}/LICENSES/LICENSE.QualcommAtheros_ath10k \
       "$out/share/licenses/xun-firmware/LICENSE.QualcommAtheros_ath10k"
     install -m644 extracted/modem/image/{adsp.*,modem.*,wlanmdsp.mbn,bdwlan*,bd84*} "$radio/"
+    install -m644 extracted/vendor/venus.mbn "$radio/"
     install -m644 extracted/vendor/{a610_zap.mdt,a610_zap.b0[0-2],a630_sqe.fw} "$fw/qcom/"
     install -m644 extracted/odm/focaltech_ts_fw_{boe,huaxing}_ft8203.bin "$fw/"
     install -Dm644 extracted/odm/novatek_ts_fw_tianma.bin "$fw/novatek/nt36532-xun.bin"

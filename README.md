@@ -31,7 +31,9 @@ nixun.inputs.nixpkgs.follows = "nixpkgs";
 
 Use a unique hostname per tablet if you omit the factory addresses, since the module derives locally administered addresses from it.
 
-The module configures the board kernel, per-generation device tree, early firmware, ALSA UCM profile, and Qualcomm DSP services for Wi-Fi. It enables Mesa graphics and Bluetooth by default. The upstream port still lacks working cameras, accelerometer and ambient-light sensors, and USB Power Delivery. It defaults to USB peripheral mode.
+The module configures the board kernel, per-generation device tree, early firmware, ALSA UCM profile, and Qualcomm DSP services for Wi-Fi. It enables Mesa graphics and Bluetooth by default and defaults to USB peripheral mode. USB Power Delivery support is incomplete.
+
+The GC08A3 rear camera and GC05A2 front camera are available through V4L2 and libcamera. `iio-sensor-proxy` exposes the accelerometer and estimates ambient light using brief front-camera samples while a client claims the light sensor. The estimate depends on what the camera sees and sampling pauses while another application holds the camera.
 
 Touch defaults to the FocalTech FT8203 controller. Set
 `hardware.redmi-pad-se.touchscreenVariant = "novatek-nt36532";` on tablets

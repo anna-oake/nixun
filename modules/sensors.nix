@@ -9,6 +9,7 @@
 let
   state = "/var/lib/xun-sensors";
   sensorProxy = config.hardware.sensor.iio.package;
+  cameraLight = pkgs.callPackage ../pkgs/xun-camera-light { };
   device = "dev-fastrpc\\x2dadsp.device";
   persist = "dev-disk-by\\x2dpartlabel-persist.device";
   firmware = "/dev/disk/by-partlabel/persist";
@@ -25,6 +26,17 @@ in
 {
   config = lib.mkIf config.hardware.redmi-pad-se.enable {
     # SSC uses FastRPC, so it can use the proxy without the HID sensor module.
+    hardware.sensor.iio.package = lib.mkDefault (
+      pkgs.iio-sensor-proxy.overrideAttrs (old: {
+        patches = (old.patches or [ ]) ++ [ ../pkgs/xun-camera-light/proxy.patch ];
+        postPatch = (old.postPatch or "") + ''
+          cp ${../pkgs/xun-camera-light/driver.c} src/drv-xun-camera-light.c
+          chmod u+w src/drv-xun-camera-light.c
+          substituteInPlace src/drv-xun-camera-light.c \
+            --replace-fail '@camera-light@' '${lib.getExe cameraLight}'
+        '';
+      })
+    );
     environment.systemPackages = [ sensorProxy ];
     services.dbus.packages = [ sensorProxy ];
     services.udev.packages = [ sensorProxy ];
@@ -37,7 +49,8 @@ in
     };
 
     services.udev.extraRules = ''
-      SUBSYSTEM=="misc", KERNEL=="fastrpc-adsp", GROUP="xun-sensors", MODE="0660", TAG+="systemd", ENV{SYSTEMD_WANTS}+="xun-sensors.service", ENV{IIO_SENSOR_PROXY_TYPE}+="ssc-accel"
+      SUBSYSTEM=="misc", KERNEL=="fastrpc-adsp", GROUP="xun-sensors", MODE="0660", TAG+="systemd", ENV{SYSTEMD_WANTS}+="xun-sensors.service", ENV{IIO_SENSOR_PROXY_TYPE}="ssc-compass ssc-accel"
+      SUBSYSTEM=="platform", KERNEL=="5c11000.camss", ENV{IIO_SENSOR_PROXY_TYPE}+="xun-camera-light"
     '';
 
     systemd.services.xun-sensor-registry = {

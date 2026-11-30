@@ -1,0 +1,1048 @@
+Subject: media: iris: support SM6225 AR50LT decoding on xun
+
+Use the stock firmware, memory layout, and Gen2 HFI protocol with the
+AR50LT power sequencing and buffer sizes. Serialize identifier allocation
+and keep the firmware and session buffers alive through teardown.
+Limit actual SM6225 firmware sessions to two, the tested safe concurrency.
+
+--- a/arch/arm64/boot/dts/qcom/sm6225-xiaomi-xun.dts
++++ b/arch/arm64/boot/dts/qcom/sm6225-xiaomi-xun.dts
+@@ -114,7 +114,19 @@
+ 	clock-frequency = <32764>;
+ };
+ 
++/delete-node/ &pil_video_mem;
++
++/* The stock ADSP image ends at the start of the IPA carveouts. */
++&pil_adsp_mem {
++	reg = <0x0 0x53800000 0x0 0x2300000>;
++};
++
+ &reserved_memory {
++	xun_venus_mem: video@55b17000 {
++		reg = <0x0 0x55b17000 0x0 0x700000>;
++		no-map;
++	};
++
+ 	ramoops@5d000000 {
+ 		compatible = "ramoops";
+ 		reg = <0x0 0x5d000000 0x0 0x200000>;
+@@ -123,6 +135,13 @@
+ 		console-size = <0x80000>;
+ 		no-map;
+ 	};
++};
++
++&venus {
++	compatible = "qcom,sm6225-venus";
++	memory-region = <&xun_venus_mem>;
++	firmware-name = "qcom/sm6225/xiaomi/xun/venus.mbn";
++	status = "okay";
+ };
+ 
+ /* The splash scanout depends on the dispcc PLL rates ABL programmed */
+--- a/drivers/media/platform/qcom/iris/iris_core.c
++++ b/drivers/media/platform/qcom/iris/iris_core.c
+@@ -70,6 +70,12 @@
+ 	if (ret)
+ 		goto error_power_off;
+ 
++	if (core->iris_platform_data == &sm6225_data) {
++		ret = iris_set_hw_state(core, true);
++		if (ret && ret != -EINVAL)
++			goto error_unload_fw;
++	}
++
+ 	ret = iris_vpu_boot_firmware(core);
+ 	if (ret)
+ 		goto error_unload_fw;
+--- a/drivers/media/platform/qcom/iris/iris_core.h
++++ b/drivers/media/platform/qcom/iris/iris_core.h
+@@ -6,6 +6,7 @@
+ #ifndef __IRIS_CORE_H__
+ #define __IRIS_CORE_H__
+ 
++#include <linux/atomic.h>
+ #include <linux/types.h>
+ #include <linux/pm_domain.h>
+ #include <media/v4l2-device.h>
+@@ -112,8 +113,9 @@
+ 	struct iris_iface_q_info		debug_queue;
+ 	struct mutex				lock; /* lock for core related operations */
+ 	u8					*response_packet;
+-	u32					header_id;
+-	u32					packet_id;
++	atomic_t					header_id;
++	atomic_t					packet_id;
++	atomic_t					active_codec_sessions;
+ 	struct iris_core_power			power;
+ 	const struct iris_hfi_sys_ops		*hfi_sys_ops;
+ 	struct completion			core_init_done;
+--- a/drivers/media/platform/qcom/iris/iris_ctrls.c
++++ b/drivers/media/platform/qcom/iris/iris_ctrls.c
+@@ -516,7 +516,7 @@
+ 	u32 width = inp_f->fmt.pix_mp.width;
+ 	u32 work_mode = STAGE_2;
+ 
+-	if (inst->domain == DECODER) {
++	if (inst->domain == DECODER && inst->core->iris_platform_data != &sm6225_data) {
+ 		if (iris_res_is_less_than(width, height, 1280, 720))
+ 			work_mode = STAGE_1;
+ 	}
+--- a/drivers/media/platform/qcom/iris/iris_hfi_common.c
++++ b/drivers/media/platform/qcom/iris/iris_hfi_common.c
+@@ -87,6 +87,9 @@
+ 	if (ret)
+ 		return ret;
+ 
++	if (core->iris_platform_data == &sm6225_data)
++		return 0;
++
+ 	return hfi_ops->sys_interframe_powercollapse(core);
+ }
+ 
+@@ -152,7 +155,7 @@
+ 		goto error;
+ 
+ 	ret = iris_set_hw_state(core, true);
+-	if (ret)
++	if (ret && !(core->iris_platform_data == &sm6225_data && ret == -EINVAL))
+ 		goto err_power_off;
+ 
+ 	ret = iris_vpu_boot_firmware(core);
+@@ -162,6 +165,9 @@
+ 	ret = iris_vpu_switch_to_hwmode(core);
+ 	if (ret)
+ 		goto err_suspend_hw;
++
++	if (core->iris_platform_data == &sm6225_data)
++		return 0;
+ 
+ 	ret = ops->sys_interframe_powercollapse(core);
+ 	if (ret)
+--- a/drivers/media/platform/qcom/iris/iris_hfi_gen2_command.c
++++ b/drivers/media/platform/qcom/iris/iris_hfi_gen2_command.c
+@@ -1179,6 +1179,7 @@
+ static int iris_hfi_gen2_session_resume_drc(struct iris_inst *inst, u32 plane)
+ {
+ 	struct iris_inst_hfi_gen2 *inst_hfi_gen2 = to_iris_inst_hfi_gen2(inst);
++	bool needs_reason = inst->core->iris_platform_data != &sm6225_data;
+ 	u32 payload = HFI_CMD_SETTINGS_CHANGE;
+ 
+ 	iris_hfi_gen2_packet_session_command(inst,
+@@ -1187,9 +1188,9 @@
+ 					     HFI_HOST_FLAGS_INTR_REQUIRED),
+ 					     iris_hfi_gen2_get_port(inst, plane),
+ 					     inst->session_id,
+-					     HFI_PAYLOAD_U32,
+-					     &payload,
+-					     sizeof(u32));
++					     needs_reason ? HFI_PAYLOAD_U32 : HFI_PAYLOAD_NONE,
++					     needs_reason ? &payload : NULL,
++					     needs_reason ? sizeof(payload) : 0);
+ 
+ 	return iris_hfi_queue_cmd_write(inst->core, inst_hfi_gen2->packet,
+ 					inst_hfi_gen2->packet->size);
+@@ -1198,6 +1199,7 @@
+ static int iris_hfi_gen2_session_resume_drain(struct iris_inst *inst, u32 plane)
+ {
+ 	struct iris_inst_hfi_gen2 *inst_hfi_gen2 = to_iris_inst_hfi_gen2(inst);
++	bool needs_reason = inst->core->iris_platform_data != &sm6225_data;
+ 	u32 payload = HFI_CMD_DRAIN;
+ 
+ 	iris_hfi_gen2_packet_session_command(inst,
+@@ -1206,9 +1208,9 @@
+ 					     HFI_HOST_FLAGS_INTR_REQUIRED),
+ 					     iris_hfi_gen2_get_port(inst, plane),
+ 					     inst->session_id,
+-					     HFI_PAYLOAD_U32,
+-					     &payload,
+-					     sizeof(u32));
++					     needs_reason ? HFI_PAYLOAD_U32 : HFI_PAYLOAD_NONE,
++					     needs_reason ? &payload : NULL,
++					     needs_reason ? sizeof(payload) : 0);
+ 
+ 	return iris_hfi_queue_cmd_write(inst->core, inst_hfi_gen2->packet,
+ 					inst_hfi_gen2->packet->size);
+--- a/drivers/media/platform/qcom/iris/iris_hfi_gen2_packet.c
++++ b/drivers/media/platform/qcom/iris/iris_hfi_gen2_packet.c
+@@ -126,7 +126,7 @@
+ 	const struct qcom_ubwc_cfg_data *ubwc = core->ubwc_cfg;
+ 	u32 payload = 0;
+ 
+-	iris_hfi_gen2_create_header(hdr, 0, core->header_id++);
++	iris_hfi_gen2_create_header(hdr, 0, atomic_fetch_inc_relaxed(&core->header_id));
+ 
+ 	payload = HFI_VIDEO_ARCH_LX;
+ 	iris_hfi_gen2_create_packet(hdr,
+@@ -136,9 +136,12 @@
+ 				    HFI_HOST_FLAGS_NON_DISCARDABLE),
+ 				    HFI_PAYLOAD_U32,
+ 				    HFI_PORT_NONE,
+-				    core->packet_id++,
+-				    &payload,
+-				    sizeof(u32));
++				    atomic_fetch_inc_relaxed(&core->packet_id),
++				    &payload,
++				    sizeof(u32));
++
++	if (!ubwc)
++		return;
+ 
+ 	payload = qcom_ubwc_macrotile_mode(ubwc) ? 8 : 4;
+ 	iris_hfi_gen2_create_packet(hdr,
+@@ -146,7 +149,7 @@
+ 				    HFI_HOST_FLAGS_NONE,
+ 				    HFI_PAYLOAD_U32,
+ 				    HFI_PORT_NONE,
+-				    core->packet_id++,
++				    atomic_fetch_inc_relaxed(&core->packet_id),
+ 				    &payload,
+ 				    sizeof(u32));
+ 
+@@ -156,7 +159,7 @@
+ 				    HFI_HOST_FLAGS_NONE,
+ 				    HFI_PAYLOAD_U32,
+ 				    HFI_PORT_NONE,
+-				    core->packet_id++,
++				    atomic_fetch_inc_relaxed(&core->packet_id),
+ 				    &payload,
+ 				    sizeof(u32));
+ 
+@@ -166,7 +169,7 @@
+ 				    HFI_HOST_FLAGS_NONE,
+ 				    HFI_PAYLOAD_U32,
+ 				    HFI_PORT_NONE,
+-				    core->packet_id++,
++				    atomic_fetch_inc_relaxed(&core->packet_id),
+ 				    &payload,
+ 				    sizeof(u32));
+ 
+@@ -176,7 +179,7 @@
+ 				    HFI_HOST_FLAGS_NONE,
+ 				    HFI_PAYLOAD_U32,
+ 				    HFI_PORT_NONE,
+-				    core->packet_id++,
++				    atomic_fetch_inc_relaxed(&core->packet_id),
+ 				    &payload,
+ 				    sizeof(u32));
+ 
+@@ -186,7 +189,7 @@
+ 				    HFI_HOST_FLAGS_NONE,
+ 				    HFI_PAYLOAD_U32,
+ 				    HFI_PORT_NONE,
+-				    core->packet_id++,
++				    atomic_fetch_inc_relaxed(&core->packet_id),
+ 				    &payload,
+ 				    sizeof(u32));
+ 
+@@ -196,7 +199,7 @@
+ 				    HFI_HOST_FLAGS_NONE,
+ 				    HFI_PAYLOAD_U32,
+ 				    HFI_PORT_NONE,
+-				    core->packet_id++,
++				    atomic_fetch_inc_relaxed(&core->packet_id),
+ 				    &payload,
+ 				    sizeof(u32));
+ 
+@@ -206,14 +209,14 @@
+ 				    HFI_HOST_FLAGS_NONE,
+ 				    HFI_PAYLOAD_U32,
+ 				    HFI_PORT_NONE,
+-				    core->packet_id++,
++				    atomic_fetch_inc_relaxed(&core->packet_id),
+ 				    &payload,
+ 				    sizeof(u32));
+ }
+ 
+ void iris_hfi_gen2_packet_image_version(struct iris_core *core, struct iris_hfi_header *hdr)
+ {
+-	iris_hfi_gen2_create_header(hdr, 0, core->header_id++);
++	iris_hfi_gen2_create_header(hdr, 0, atomic_fetch_inc_relaxed(&core->header_id));
+ 
+ 	iris_hfi_gen2_create_packet(hdr,
+ 				    HFI_PROP_IMAGE_VERSION,
+@@ -222,7 +225,7 @@
+ 				    HFI_HOST_FLAGS_GET_PROPERTY),
+ 				    HFI_PAYLOAD_NONE,
+ 				    HFI_PORT_NONE,
+-				    core->packet_id++,
++				    atomic_fetch_inc_relaxed(&core->packet_id),
+ 				    NULL, 0);
+ }
+ 
+@@ -234,14 +237,14 @@
+ 	struct iris_inst_hfi_gen2 *inst_hfi_gen2 = to_iris_inst_hfi_gen2(inst);
+ 	struct iris_core *core = inst->core;
+ 
+-	iris_hfi_gen2_create_header(inst_hfi_gen2->packet, session_id, core->header_id++);
++	iris_hfi_gen2_create_header(inst_hfi_gen2->packet, session_id, atomic_fetch_inc_relaxed(&core->header_id));
+ 
+ 	iris_hfi_gen2_create_packet(inst_hfi_gen2->packet,
+ 				    pkt_type,
+ 				    flags,
+ 				    payload_type,
+ 				    port,
+-				    core->packet_id++,
++				    atomic_fetch_inc_relaxed(&core->packet_id),
+ 				    payload,
+ 				    payload_size);
+ }
+@@ -253,14 +256,14 @@
+ 	struct iris_inst_hfi_gen2 *inst_hfi_gen2 = to_iris_inst_hfi_gen2(inst);
+ 	struct iris_core *core = inst->core;
+ 
+-	iris_hfi_gen2_create_header(inst_hfi_gen2->packet, inst->session_id, core->header_id++);
++	iris_hfi_gen2_create_header(inst_hfi_gen2->packet, inst->session_id, atomic_fetch_inc_relaxed(&core->header_id));
+ 
+ 	iris_hfi_gen2_create_packet(inst_hfi_gen2->packet,
+ 				    pkt_type,
+ 				    flags,
+ 				    payload_type,
+ 				    port,
+-				    core->packet_id++,
++				    atomic_fetch_inc_relaxed(&core->packet_id),
+ 				    payload,
+ 				    payload_size);
+ }
+@@ -270,27 +273,27 @@
+ {
+ 	u32 payload = 1; /* HFI_TRUE */
+ 
+-	iris_hfi_gen2_create_header(hdr, 0 /*session_id*/, core->header_id++);
++	iris_hfi_gen2_create_header(hdr, 0 /*session_id*/, atomic_fetch_inc_relaxed(&core->header_id));
+ 
+ 	iris_hfi_gen2_create_packet(hdr,
+ 				    HFI_PROP_INTRA_FRAME_POWER_COLLAPSE,
+ 				    HFI_HOST_FLAGS_NONE,
+ 				    HFI_PAYLOAD_U32,
+ 				    HFI_PORT_NONE,
+-				    core->packet_id++,
++				    atomic_fetch_inc_relaxed(&core->packet_id),
+ 				    &payload,
+ 				    sizeof(u32));
+ }
+ 
+ void iris_hfi_gen2_packet_sys_pc_prep(struct iris_core *core, struct iris_hfi_header *hdr)
+ {
+-	iris_hfi_gen2_create_header(hdr, 0 /*session_id*/, core->header_id++);
++	iris_hfi_gen2_create_header(hdr, 0 /*session_id*/, atomic_fetch_inc_relaxed(&core->header_id));
+ 
+ 	iris_hfi_gen2_create_packet(hdr,
+ 				    HFI_CMD_POWER_COLLAPSE,
+ 				    HFI_HOST_FLAGS_NONE,
+ 				    HFI_PAYLOAD_NONE,
+ 				    HFI_PORT_NONE,
+-				    core->packet_id++,
++				    atomic_fetch_inc_relaxed(&core->packet_id),
+ 				    NULL, 0);
+ }
+--- a/drivers/media/platform/qcom/iris/iris_hfi_queue.c
++++ b/drivers/media/platform/qcom/iris/iris_hfi_queue.c
+@@ -12,44 +12,29 @@
+ static int iris_hfi_queue_write(struct iris_iface_q_info *qinfo, void *packet, u32 packet_size)
+ {
+ 	struct iris_hfi_queue_header *queue = qinfo->qhdr;
+-	u32 write_idx = queue->write_idx * sizeof(u32);
+-	u32 read_idx = queue->read_idx * sizeof(u32);
+-	u32 empty_space, new_write_idx, residue;
+-	u32 *write_ptr;
+-
+-	if (write_idx < read_idx)
+-		empty_space = read_idx - write_idx;
+-	else
+-		empty_space = IFACEQ_QUEUE_SIZE - (write_idx -  read_idx);
+-	if (empty_space < packet_size)
++	u32 write_idx = READ_ONCE(queue->write_idx) * sizeof(u32);
++	u32 read_idx = READ_ONCE(queue->read_idx) * sizeof(u32);
++	u32 used, first;
++
++	if (write_idx >= IFACEQ_QUEUE_SIZE || read_idx >= IFACEQ_QUEUE_SIZE ||
++	    !packet_size || !IS_ALIGNED(packet_size, sizeof(u32)))
++		return -EINVAL;
++
++	used = (write_idx + IFACEQ_QUEUE_SIZE - read_idx) % IFACEQ_QUEUE_SIZE;
++	if (packet_size >= IFACEQ_QUEUE_SIZE - used)
+ 		return -ENOSPC;
+ 
+-	queue->tx_req =  0;
+-
+-	new_write_idx = write_idx + packet_size;
+-	write_ptr = (u32 *)((u8 *)qinfo->kernel_vaddr + write_idx);
+-
+-	if (write_ptr < (u32 *)qinfo->kernel_vaddr ||
+-	    write_ptr > (u32 *)(qinfo->kernel_vaddr +
+-	    IFACEQ_QUEUE_SIZE))
+-		return -EINVAL;
+-
+-	if (new_write_idx < IFACEQ_QUEUE_SIZE) {
+-		memcpy(write_ptr, packet, packet_size);
+-	} else {
+-		residue = new_write_idx - IFACEQ_QUEUE_SIZE;
+-		memcpy(write_ptr, packet, (packet_size - residue));
+-		memcpy(qinfo->kernel_vaddr,
+-		       packet + (packet_size - residue), residue);
+-		new_write_idx = residue;
+-	}
+-
+-	/* Make sure packet is written before updating the write index */
++	WRITE_ONCE(queue->tx_req, 0);
++	first = min(packet_size, IFACEQ_QUEUE_SIZE - write_idx);
++	memcpy(qinfo->kernel_vaddr + write_idx, packet, first);
++	if (first < packet_size)
++		memcpy(qinfo->kernel_vaddr, packet + first, packet_size - first);
++
++	/* Publish the data before its index and the index before the interrupt. */
++	dma_wmb();
++	WRITE_ONCE(queue->write_idx, ((write_idx + packet_size) % IFACEQ_QUEUE_SIZE) /
++		   sizeof(u32));
+ 	mb();
+-	queue->write_idx = new_write_idx / sizeof(u32);
+-
+-	/* Make sure write index is updated before an interrupt is raised */
+-	mb();
+ 
+ 	return 0;
+ }
+@@ -57,53 +42,40 @@
+ static int iris_hfi_queue_read(struct iris_iface_q_info *qinfo, void *packet)
+ {
+ 	struct iris_hfi_queue_header *queue = qinfo->qhdr;
+-	u32 write_idx = queue->write_idx * sizeof(u32);
+-	u32 read_idx = queue->read_idx * sizeof(u32);
+-	u32 packet_size, receive_request = 0;
+-	u32 new_read_idx, residue;
+-	u32 *read_ptr;
++	u32 write_idx = READ_ONCE(queue->write_idx) * sizeof(u32);
++	u32 read_idx = READ_ONCE(queue->read_idx) * sizeof(u32);
++	u32 receive_request = queue->queue_type == IFACEQ_MSGQ_ID;
++	u32 packet_size, available, first;
+ 	int ret = 0;
+ 
+-	if (queue->queue_type == IFACEQ_MSGQ_ID)
+-		receive_request = 1;
++	if (write_idx >= IFACEQ_QUEUE_SIZE || read_idx >= IFACEQ_QUEUE_SIZE)
++		return -EBADMSG;
+ 
+ 	if (read_idx == write_idx) {
+-		queue->rx_req = receive_request;
+-		/* Ensure qhdr is updated in main memory */
++		WRITE_ONCE(queue->rx_req, receive_request);
+ 		mb();
+ 		return -ENODATA;
+ 	}
+ 
+-	read_ptr = qinfo->kernel_vaddr + read_idx;
+-	if (read_ptr < (u32 *)qinfo->kernel_vaddr ||
+-	    read_ptr > (u32 *)(qinfo->kernel_vaddr +
+-	    IFACEQ_QUEUE_SIZE - sizeof(*read_ptr)))
+-		return -ENODATA;
+-
+-	packet_size = *read_ptr;
+-	if (!packet_size)
+-		return -EINVAL;
+-
+-	new_read_idx = read_idx + packet_size;
+-	if (packet_size <= IFACEQ_CORE_PKT_SIZE) {
+-		if (new_read_idx < IFACEQ_QUEUE_SIZE) {
+-			memcpy(packet, read_ptr, packet_size);
+-		} else {
+-			residue = new_read_idx - IFACEQ_QUEUE_SIZE;
+-			memcpy(packet, read_ptr, (packet_size - residue));
+-			memcpy((packet + (packet_size - residue)),
+-			       qinfo->kernel_vaddr, residue);
+-			new_read_idx = residue;
+-		}
++	/* The firmware publishes its write index after the packet contents. */
++	dma_rmb();
++	available = (write_idx + IFACEQ_QUEUE_SIZE - read_idx) % IFACEQ_QUEUE_SIZE;
++	packet_size = READ_ONCE(*(u32 *)(qinfo->kernel_vaddr + read_idx));
++	if (!packet_size || !IS_ALIGNED(packet_size, sizeof(u32)) ||
++	    packet_size > available || packet_size > IFACEQ_CORE_PKT_SIZE) {
++		read_idx = write_idx;
++		ret = -EBADMSG;
+ 	} else {
+-		new_read_idx = write_idx;
+-		ret = -EBADMSG;
+-	}
+-
+-	queue->rx_req = receive_request;
+-
+-	queue->read_idx = new_read_idx / sizeof(u32);
+-	/* Ensure qhdr is updated in main memory */
++		first = min(packet_size, IFACEQ_QUEUE_SIZE - read_idx);
++		memcpy(packet, qinfo->kernel_vaddr + read_idx, first);
++		if (first < packet_size)
++			memcpy(packet + first, qinfo->kernel_vaddr, packet_size - first);
++		read_idx = (read_idx + packet_size) % IFACEQ_QUEUE_SIZE;
++	}
++
++	WRITE_ONCE(queue->rx_req, receive_request);
++	mb();
++	WRITE_ONCE(queue->read_idx, read_idx / sizeof(u32));
+ 	mb();
+ 
+ 	return ret;
+--- a/drivers/media/platform/qcom/iris/iris_hfi_queue.h
++++ b/drivers/media/platform/qcom/iris/iris_hfi_queue.h
+@@ -12,7 +12,7 @@
+  * Max 64 Buffers ( 32 input buffers and 32 output buffers)
+  * can be queued by v4l2 framework at any given time.
+  */
+-#define IFACEQ_MAX_BUF_COUNT		64
++#define IFACEQ_MAX_BUF_COUNT		50
+ /*
+  * Max session supported are 16.
+  * this value is used to calcualte the size of
+--- a/drivers/media/platform/qcom/iris/iris_platform_common.h
++++ b/drivers/media/platform/qcom/iris/iris_platform_common.h
+@@ -55,6 +55,7 @@
+ 
+ extern const struct iris_platform_data qcs8300_data;
+ extern const struct iris_platform_data sc7280_data;
++extern const struct iris_platform_data sm6225_data;
+ extern const struct iris_platform_data sm8250_data;
+ extern const struct iris_platform_data sm8550_data;
+ extern const struct iris_platform_data sm8650_data;
+@@ -319,6 +320,7 @@
+ 	u32 tz_cp_config_data_size;
+ 	u32 num_vpp_pipe;
+ 	bool no_aon;
++	bool use_fw_ubwc_defaults;
+ 	u32 max_session_count;
+ 	/* max number of macroblocks per frame supported */
+ 	u32 max_core_mbpf;
+--- a/drivers/media/platform/qcom/iris/iris_platform_vpu2.c
++++ b/drivers/media/platform/qcom/iris/iris_platform_vpu2.c
+@@ -8,6 +8,7 @@
+ #include "iris_platform_common.h"
+ #include "iris_resources.h"
+ #include "iris_hfi_gen1.h"
++#include "iris_hfi_gen2.h"
+ #include "iris_hfi_gen1_defines.h"
+ #include "iris_vpu_buffer.h"
+ #include "iris_vpu_common.h"
+@@ -121,3 +122,70 @@
+ 	.max_core_mbpf = NUM_MBS_8K,
+ 	.max_core_mbps = ((7680 * 4320) / 256) * 60,
+ };
++
++static const struct iris_firmware_desc iris_ar50lt_gen2_desc = {
++	.firmware_data = &iris_hfi_gen2_data,
++	.get_vpu_buffer_size = iris_vpu_buf_size,
++	.fwname = "qcom/sm6225/xiaomi/xun/venus.mbn",
++};
++
++static const struct platform_clk_data sm6225_clk_table[] = {
++	{ IRIS_CTRL_CLK, "core" },
++	{ IRIS_AXI_CLK, "iface" },
++	{ IRIS_AHB_CLK, "bus" },
++	{ IRIS_HW_CLK, "vcodec0_core" },
++	{ IRIS_HW_AHB_CLK, "vcodec0_bus" },
++	{ IRIS_CTRL_FREERUN_CLK, "throttle" },
++};
++
++static const char * const sm6225_opp_clk_table[] = { "core", NULL };
++
++static const struct tz_cp_config tz_cp_config_sm6225[] = {
++	{
++		.cp_start = 0,
++		.cp_size = 0x70800000,
++		.cp_nonpixel_start = 0x01000000,
++		.cp_nonpixel_size = 0x24800000,
++	},
++};
++
++static struct platform_inst_caps platform_inst_cap_sm6225 = {
++	.min_frame_width = 96,
++	.max_frame_width = 1920,
++	.min_frame_height = 96,
++	.max_frame_height = 1920,
++	.max_mbpf = 1920 * 1088 / 256,
++	.mb_cycles_vsp = 25,
++	.mb_cycles_vpp = 200,
++	.max_frame_rate = 120,
++	.max_operating_rate = 120,
++};
++
++const struct iris_platform_data sm6225_data = {
++	.firmware_desc = &iris_ar50lt_gen2_desc,
++	.vpu_ops = &iris_vpu2_ops,
++	.icc_tbl = iris_icc_info_vpu2,
++	.icc_tbl_size = ARRAY_SIZE(iris_icc_info_vpu2),
++	.bw_tbl_dec = sc7280_bw_table_dec,
++	.bw_tbl_dec_size = ARRAY_SIZE(sc7280_bw_table_dec),
++	.pmdomain_tbl = iris_pmdomain_table_vpu2,
++	.pmdomain_tbl_size = ARRAY_SIZE(iris_pmdomain_table_vpu2),
++	.opp_pd_tbl = sc7280_opp_pd_table,
++	.opp_pd_tbl_size = ARRAY_SIZE(sc7280_opp_pd_table),
++	.clk_tbl = sm6225_clk_table,
++	.clk_tbl_size = ARRAY_SIZE(sm6225_clk_table),
++	.opp_clk_tbl = sm6225_opp_clk_table,
++	/* Upper bound of DMA address range */
++	.dma_mask = 0xe0000000 - 1,
++	.inst_iris_fmts = iris_fmts_vpu2_dec,
++	.inst_iris_fmts_size = ARRAY_SIZE(iris_fmts_vpu2_dec),
++	.inst_caps = &platform_inst_cap_sm6225,
++	.tz_cp_config_data = tz_cp_config_sm6225,
++	.tz_cp_config_data_size = ARRAY_SIZE(tz_cp_config_sm6225),
++	.num_vpp_pipe = 1,
++	.no_aon = true,
++	.use_fw_ubwc_defaults = true,
++	.max_session_count = 16,
++	.max_core_mbpf = 1920 * 1088 / 256 * 4,
++	.max_core_mbps = 1920 * 1088 / 256 * 60,
++};
+--- a/drivers/media/platform/qcom/iris/iris_probe.c
++++ b/drivers/media/platform/qcom/iris/iris_probe.c
+@@ -234,6 +234,9 @@
+ 	core->state = IRIS_CORE_DEINIT;
+ 	mutex_init(&core->lock);
+ 	init_completion(&core->core_init_done);
++	atomic_set(&core->header_id, 0);
++	atomic_set(&core->packet_id, 0);
++	atomic_set(&core->active_codec_sessions, 0);
+ 
+ 	core->response_packet = devm_kzalloc(core->dev, IFACEQ_CORE_PKT_SIZE, GFP_KERNEL);
+ 	if (!core->response_packet)
+@@ -254,9 +257,11 @@
+ 	core->iris_firmware_desc = core->iris_platform_data->firmware_desc;
+ 	core->iris_firmware_data = core->iris_firmware_desc->firmware_data;
+ 
+-	core->ubwc_cfg = qcom_ubwc_config_get_data();
+-	if (IS_ERR(core->ubwc_cfg))
+-		return PTR_ERR(core->ubwc_cfg);
++	if (!core->iris_platform_data->use_fw_ubwc_defaults) {
++		core->ubwc_cfg = qcom_ubwc_config_get_data();
++		if (IS_ERR(core->ubwc_cfg))
++			return PTR_ERR(core->ubwc_cfg);
++	}
+ 
+ 	ret = devm_request_threaded_irq(core->dev, core->irq, iris_hfi_isr,
+ 					iris_hfi_isr_handler,
+@@ -281,9 +286,12 @@
+ 	if (ret)
+ 		goto err_v4l2_unreg;
+ 
+-	ret = iris_register_video_device(core, ENCODER);
+-	if (ret)
+-		goto err_vdev_unreg_dec;
++	/* The AR50LT port currently supports decoding only. */
++	if (core->iris_platform_data != &sm6225_data) {
++		ret = iris_register_video_device(core, ENCODER);
++		if (ret)
++			goto err_vdev_unreg_dec;
++	}
+ 
+ 	platform_set_drvdata(pdev, core);
+ 
+@@ -360,6 +368,7 @@
+ };
+ 
+ static const struct of_device_id iris_dt_match[] = {
++	{ .compatible = "qcom,sm6225-venus", .data = &sm6225_data },
+ 	{
+ 		.compatible = "qcom,qcs8300-iris",
+ 		.data = &qcs8300_data,
+--- a/drivers/media/platform/qcom/iris/iris_resources.c
++++ b/drivers/media/platform/qcom/iris/iris_resources.c
+@@ -61,7 +61,12 @@
+ 
+ int iris_opp_set_rate(struct device *dev, unsigned long freq)
+ {
++	struct iris_core *core = dev_get_drvdata(dev);
+ 	struct dev_pm_opp *opp __free(put_opp);
++
++	/* The AR50LT controller switches its clock rate while powering on. */
++	if (core && core->iris_platform_data == &sm6225_data)
++		return 0;
+ 
+ 	opp = devfreq_recommended_opp(dev, &freq, 0);
+ 	if (IS_ERR(opp))
+--- a/drivers/media/platform/qcom/iris/iris_vb2.c
++++ b/drivers/media/platform/qcom/iris/iris_vb2.c
+@@ -131,15 +131,28 @@
+ 		goto unlock;
+ 
+ 	if (!inst->once_per_session_set) {
+-		inst->once_per_session_set = true;
++		bool limit_sessions = core->iris_platform_data == &sm6225_data;
++
++		/*
++		 * Parallel streams can lock up the SM6225 firmware. Keep
++		 * probe opens unrestricted and limit actual decoder sessions.
++		 */
++		if (limit_sessions &&
++		    !atomic_add_unless(&core->active_codec_sessions, 1, 2)) {
++			ret = -EBUSY;
++			goto unlock;
++		}
+ 
+ 		ret = inst->hfi_session_ops->session_open(inst);
+ 		if (ret) {
++			if (limit_sessions)
++				atomic_dec(&core->active_codec_sessions);
+ 			ret = -EINVAL;
+ 			dev_err(core->dev, "session open failed\n");
+ 			goto unlock;
+ 		}
+ 
++		inst->once_per_session_set = true;
+ 		ret = iris_inst_change_state(inst, IRIS_INST_INIT);
+ 		if (ret)
+ 			goto unlock;
+--- a/drivers/media/platform/qcom/iris/iris_vidc.c
++++ b/drivers/media/platform/qcom/iris/iris_vidc.c
+@@ -3,6 +3,7 @@
+  * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+  */
+ 
++#include <linux/interrupt.h>
+ #include <linux/pm_runtime.h>
+ #include <media/v4l2-event.h>
+ #include <media/v4l2-ioctl.h>
+@@ -154,11 +155,19 @@
+ 		return ret;
+ 	}
+ 
+-	pm_runtime_put_sync(core->dev);
++	/*
++	 * AR50LT can return a capture buffer after the host command queue
++	 * becomes idle. Keep the firmware powered for the lifetime of the
++	 * decoder file so a delayed response cannot race power collapse.
++	 */
++	if (core->iris_platform_data != &sm6225_data)
++		pm_runtime_put_sync(core->dev);
+ 
+ 	inst = core->hfi_sys_ops->sys_get_instance();
+-	if (!inst)
+-		return -ENOMEM;
++	if (!inst) {
++		ret = -ENOMEM;
++		goto fail_pm_put;
++	}
+ 
+ 	inst->core = core;
+ 	inst->domain = session_type;
+@@ -218,6 +227,9 @@
+ 	mutex_destroy(&inst->ctx_q_lock);
+ 	mutex_destroy(&inst->lock);
+ 	kfree(inst);
++fail_pm_put:
++	if (core->iris_platform_data == &sm6225_data)
++		pm_runtime_put_autosuspend(core->dev);
+ 
+ 	return ret;
+ }
+@@ -284,25 +296,42 @@
+ int iris_close(struct file *filp)
+ {
+ 	struct iris_inst *inst = iris_get_inst(filp);
+-
+-	v4l2_ctrl_handler_free(&inst->ctrl_handler);
+-	v4l2_m2m_ctx_release(inst->m2m_ctx);
+-	v4l2_m2m_release(inst->m2m_dev);
++	struct iris_core *core = inst->core;
++
++	/*
++	 * Stop streaming while firmware responses can still access the queues.
++	 * Keep the mem2mem context alive until after the session is unpublished
++	 * and any IRQ handler that already looked it up has returned.
++	 */
++	v4l2_m2m_streamoff(filp, inst->m2m_ctx, V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE);
++	v4l2_m2m_streamoff(filp, inst->m2m_ctx, V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE);
++
+ 	mutex_lock(&inst->lock);
+ 	iris_session_close(inst);
+ 	iris_inst_change_state(inst, IRIS_INST_DEINIT);
++	iris_remove_session(inst);
++	mutex_unlock(&inst->lock);
++	synchronize_irq(core->irq);
++
+ 	iris_v4l2_fh_deinit(inst, filp);
+ 	iris_destroy_all_internal_buffers(inst, V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE);
+ 	iris_destroy_all_internal_buffers(inst, V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE);
+ 	iris_check_num_queued_internal_buffers(inst, V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE);
+ 	iris_check_num_queued_internal_buffers(inst, V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE);
+-	iris_remove_session(inst);
+-	mutex_unlock(&inst->lock);
++	v4l2_ctrl_handler_free(&inst->ctrl_handler);
++	v4l2_m2m_ctx_release(inst->m2m_ctx);
++	v4l2_m2m_release(inst->m2m_dev);
+ 	mutex_destroy(&inst->ctx_q_lock);
+ 	mutex_destroy(&inst->lock);
+ 	kfree(inst->fmt_src);
+ 	kfree(inst->fmt_dst);
++	if (core->iris_platform_data == &sm6225_data &&
++	    inst->once_per_session_set)
++		atomic_dec(&core->active_codec_sessions);
+ 	kfree(inst);
++
++	if (core->iris_platform_data == &sm6225_data)
++		pm_runtime_put_autosuspend(core->dev);
+ 
+ 	return 0;
+ }
+--- a/drivers/media/platform/qcom/iris/iris_vpu_buffer.c
++++ b/drivers/media/platform/qcom/iris/iris_vpu_buffer.c
+@@ -716,8 +716,16 @@
+ 		return hfi_buffer_bin_h264d(width, height, num_vpp_pipes);
+ 	else if (inst->codec == V4L2_PIX_FMT_HEVC)
+ 		return hfi_buffer_bin_h265d(width, height, num_vpp_pipes);
+-	else if (inst->codec == V4L2_PIX_FMT_VP9)
++	else if (inst->codec == V4L2_PIX_FMT_VP9) {
++		if (inst->core->iris_platform_data == &sm6225_data) {
++			u32 yuv_size = ALIGN(width, 16) * ALIGN(height, 16) * 3 / 2;
++
++			yuv_size = max_t(u32, ALIGN(yuv_size, DMA_ALIGNMENT), SZ_1M);
++			return ALIGN(yuv_size * 6 / 5, DMA_ALIGNMENT) +
++				ALIGN(yuv_size * 4, DMA_ALIGNMENT);
++		}
+ 		return hfi_buffer_bin_vp9d(width, height, num_vpp_pipes);
++	}
+ 	else if (inst->codec == V4L2_PIX_FMT_AV1)
+ 		return hfi_buffer_bin_av1d(width, height, num_vpp_pipes);
+ 
+@@ -2104,6 +2112,9 @@
+ 		{BUF_SCRATCH_2,   iris_vpu_enc_scratch2_size        },
+ 	};
+ 
++	if (inst->core->iris_platform_data == &sm6225_data && buffer_type == BUF_PARTIAL)
++		return 0;
++
+ 	if (inst->domain == DECODER) {
+ 		buf_type_handle_size = ARRAY_SIZE(dec_internal_buf_type_handle);
+ 		buf_type_handle_arr = dec_internal_buf_type_handle;
+--- a/drivers/media/platform/qcom/iris/iris_vpu_common.c
++++ b/drivers/media/platform/qcom/iris/iris_vpu_common.c
+@@ -3,8 +3,10 @@
+  * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+  */
+ 
++#include <linux/clk.h>
+ #include <linux/iopoll.h>
+ #include <linux/pm_opp.h>
++#include <linux/pm_runtime.h>
+ #include <linux/reset.h>
+ 
+ #include "iris_core.h"
+@@ -14,6 +16,11 @@
+ 
+ #define AON_WRAPPER_MVP_VIDEO_CTL_NOC_LPI_CONTROL	(AON_BASE_OFFS + 0x2C)
+ #define AON_WRAPPER_MVP_VIDEO_CTL_NOC_LPI_STATUS	(AON_BASE_OFFS + 0x30)
++
++#define AR50LT_VCICMD			(CPU_CS_BASE_OFFS + 0x20)
++#define AR50LT_VCICMD_ARP_OFF		BIT(0)
++#define AR50LT_INTR_WATCHDOG		BIT(4)
++#define AR50LT_INTR_UNUSED		BIT(3)
+ 
+ #define CTRL_INIT				(CPU_CS_BASE_OFFS + 0x48)
+ #define CTRL_STATUS				(CPU_CS_BASE_OFFS + 0x4C)
+@@ -35,6 +42,11 @@
+ {
+ 	u32 mask_val;
+ 
++	if (core->iris_platform_data == &sm6225_data) {
++		writel(AR50LT_INTR_UNUSED, core->reg_base + WRAPPER_INTR_MASK);
++		return;
++	}
++
+ 	mask_val = readl(core->reg_base + WRAPPER_INTR_MASK);
+ 	mask_val &= ~(WRAPPER_INTR_MASK_A2HWD_BMSK |
+ 		      WRAPPER_INTR_MASK_A2HCPU_BMSK);
+@@ -75,10 +87,17 @@
+ {
+ 	u32 ctrl_init = BIT(0), ctrl_status = 0, count = 0, max_tries = 1000;
+ 
++	if (core->iris_platform_data == &sm6225_data)
++		writel(AR50LT_VCICMD_ARP_OFF, core->reg_base + AR50LT_VCICMD);
++
+ 	iris_vpu_setup_ucregion_memory_map(core);
+ 
++	if (core->iris_platform_data == &sm6225_data)
++		iris_vpu_interrupt_init(core);
++
+ 	writel(ctrl_init, core->reg_base + CTRL_INIT);
+-	writel(0x1, core->reg_base + CPU_CS_SCIACMDARG3);
++	if (core->iris_platform_data != &sm6225_data)
++		writel(0x1, core->reg_base + CPU_CS_SCIACMDARG3);
+ 
+ 	while (!ctrl_status && count < max_tries) {
+ 		ctrl_status = readl(core->reg_base + CTRL_STATUS);
+@@ -87,7 +106,10 @@
+ 			break;
+ 		}
+ 
+-		usleep_range(50, 100);
++		if (core->iris_platform_data == &sm6225_data)
++			usleep_range(500, 1000);
++		else
++			usleep_range(50, 100);
+ 		count++;
+ 	}
+ 
+@@ -97,7 +119,8 @@
+ 	}
+ 
+ 	writel(HOST2XTENSA_INTR_ENABLE, core->reg_base + CPU_CS_H2XSOFTINTEN);
+-	writel(0x0, core->reg_base + CPU_CS_X2RPMH);
++	if (core->iris_platform_data != &sm6225_data)
++		writel(0x0, core->reg_base + CPU_CS_X2RPMH);
+ 
+ 	return 0;
+ }
+@@ -109,12 +132,12 @@
+ 
+ void iris_vpu_clear_interrupt(struct iris_core *core)
+ {
+-	u32 intr_status, mask;
++	u32 intr_status, mask, watchdog;
+ 
+ 	intr_status = readl(core->reg_base + WRAPPER_INTR_STATUS);
+-	mask = (WRAPPER_INTR_STATUS_A2H_BMSK |
+-		WRAPPER_INTR_STATUS_A2HWD_BMSK |
+-		CTRL_INIT_IDLE_MSG_BMSK);
++	watchdog = core->iris_platform_data == &sm6225_data ? AR50LT_INTR_WATCHDOG :
++		   WRAPPER_INTR_STATUS_A2HWD_BMSK;
++	mask = WRAPPER_INTR_STATUS_A2H_BMSK | watchdog | CTRL_INIT_IDLE_MSG_BMSK;
+ 
+ 	if (intr_status & mask)
+ 		core->intr_status |= intr_status;
+@@ -124,7 +147,10 @@
+ 
+ int iris_vpu_watchdog(struct iris_core *core, u32 intr_status)
+ {
+-	if (intr_status & WRAPPER_INTR_STATUS_A2HWD_BMSK) {
++	u32 watchdog = core->iris_platform_data == &sm6225_data ? AR50LT_INTR_WATCHDOG :
++		       WRAPPER_INTR_STATUS_A2HWD_BMSK;
++
++	if (intr_status & watchdog) {
+ 		dev_err(core->dev, "received watchdog interrupt\n");
+ 		return -ETIME;
+ 	}
+@@ -146,7 +172,8 @@
+ 
+ 	wfi_status = readl(core->reg_base + WRAPPER_TZ_CPU_STATUS);
+ 	wfi_status &= BIT(0);
+-	if (!wfi_status || !idle_status)
++	/* AR50LT can accept PC_PREP without the pre-command idle handshake. */
++	if (core->iris_platform_data != &sm6225_data && (!wfi_status || !idle_status))
+ 		goto skip_power_off;
+ 
+ 	ret = core->hfi_sys_ops->sys_pc_prep(core);
+@@ -157,6 +184,9 @@
+ 				 val & CTRL_STATUS_PC_READY, 250, 2500);
+ 	if (ret)
+ 		goto skip_power_off;
++
++	if (core->iris_platform_data == &sm6225_data)
++		return 0;
+ 
+ 	ret = readl_poll_timeout(core->reg_base + WRAPPER_TZ_CPU_STATUS,
+ 				 val, val & BIT(0), 250, 2500);
+@@ -180,6 +210,15 @@
+ 	u32 val = 0;
+ 	int ret;
+ 
++	if (core->iris_platform_data == &sm6225_data) {
++		iris_disable_unprepare_clock(core, IRIS_CTRL_FREERUN_CLK);
++		iris_disable_unprepare_clock(core, IRIS_AHB_CLK);
++		iris_disable_unprepare_clock(core, IRIS_AXI_CLK);
++		iris_disable_unprepare_clock(core, IRIS_CTRL_CLK);
++		pm_runtime_put_sync(core->pmdomain_tbl->pd_devs[IRIS_CTRL_POWER_DOMAIN]);
++		return 0;
++	}
++
+ 	writel(MSK_SIGNAL_FROM_TENSILICA | MSK_CORE_POWER_ON, core->reg_base + CPU_CS_X2RPMH);
+ 
+ 	if (!core->iris_platform_data->no_aon) {
+@@ -240,10 +279,59 @@
+ 		disable_irq_nosync(core->irq);
+ }
+ 
++static const char * const ar50lt_core_clocks[] = { "core", "iface", "bus", "throttle" };
++
++static int iris_ar50lt_power_on_controller(struct iris_core *core)
++{
++	struct device *domain = core->pmdomain_tbl->pd_devs[IRIS_CTRL_POWER_DOMAIN];
++	struct dev_pm_opp *opp;
++	struct clk *clocks[ARRAY_SIZE(ar50lt_core_clocks)];
++	unsigned long rate = 0;
++	int ret, i, j;
++
++	opp = dev_pm_opp_find_freq_ceil(core->dev, &rate);
++	if (IS_ERR(opp))
++		return PTR_ERR(opp);
++	dev_pm_opp_put(opp);
++
++	for (i = 0; i < ARRAY_SIZE(ar50lt_core_clocks); i++) {
++		for (j = 0; j < core->clk_count; j++) {
++			if (!strcmp(core->clock_tbl[j].id, ar50lt_core_clocks[i]))
++				break;
++		}
++		if (j == core->clk_count)
++			return -ENOENT;
++		clocks[i] = core->clock_tbl[j].clk;
++	}
++
++	ret = pm_runtime_resume_and_get(domain);
++	if (ret < 0)
++		return ret;
++
++	for (i = 0; i < ARRAY_SIZE(clocks); i++) {
++		ret = clk_set_rate(clocks[i], rate);
++		if (!ret)
++			ret = clk_prepare_enable(clocks[i]);
++		if (ret)
++			goto disable_clocks;
++	}
++
++	return 0;
++
++disable_clocks:
++	while (i--)
++		clk_disable_unprepare(clocks[i]);
++	pm_runtime_put_sync(domain);
++	return ret;
++}
++
+ int iris_vpu_power_on_controller(struct iris_core *core)
+ {
+ 	u32 rst_tbl_size = core->iris_platform_data->clk_rst_tbl_size;
+ 	int ret;
++
++	if (core->iris_platform_data == &sm6225_data)
++		return iris_ar50lt_power_on_controller(core);
+ 
+ 	ret = iris_enable_power_domains(core, core->pmdomain_tbl->pd_devs[IRIS_CTRL_POWER_DOMAIN]);
+ 	if (ret)
+@@ -316,6 +404,9 @@
+ 
+ int iris_vpu_switch_to_hwmode(struct iris_core *core)
+ {
++	if (core->iris_platform_data == &sm6225_data)
++		return 0;
++
+ 	return core->iris_platform_data->vpu_ops->set_hwmode(core);
+ }
+ 
+@@ -466,7 +557,8 @@
+ 	u32 freq;
+ 	int ret;
+ 
+-	ret = iris_set_icc_bw(core, INT_MAX);
++	ret = iris_set_icc_bw(core, core->iris_platform_data == &sm6225_data ?
++			     20000 : INT_MAX);
+ 	if (ret)
+ 		goto err;
+ 
+@@ -483,7 +575,8 @@
+ 
+ 	iris_opp_set_rate(core->dev, freq);
+ 
+-	iris_vpu_set_preset_registers(core);
++	if (core->iris_platform_data != &sm6225_data)
++		iris_vpu_set_preset_registers(core);
+ 
+ 	iris_vpu_interrupt_init(core);
+ 	core->intr_status = 0;

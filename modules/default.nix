@@ -71,9 +71,13 @@ in
       initrd = {
         includeDefaultModules = lib.mkDefault false;
         systemd.tpm2.enable = lib.mkDefault false;
-        extraFirmwarePaths = firmware.initrdFirmwarePaths ++ [
-          "qcom/sm4250/SM6225-Xun-tplg.bin"
-        ];
+        extraFirmwarePaths =
+          firmware.initrdFirmwarePaths
+          ++ [ "qcom/sm4250/SM6225-Xun-tplg.bin" ]
+          ++ lib.optionals config.hardware.wirelessRegulatoryDatabase [
+            "regulatory.db"
+            "regulatory.db.p7s"
+          ];
       };
     };
 
@@ -93,8 +97,15 @@ in
         '';
       })}/share/alsa/ucm2";
 
+    services.udev.packages = [
+      (pkgs.writeTextDir "lib/udev/rules.d/69-xun-camera.rules" ''
+        SUBSYSTEM=="dma_heap", KERNEL=="system", TAG+="uaccess"
+      '')
+    ];
+
     services.udev.extraRules = ''
       SUBSYSTEM=="remoteproc", ATTR{firmware}=="${dspDir}/modem.mdt", TAG+="systemd", ENV{SYSTEMD_WANTS}+="xun-modem@.service"
+      SUBSYSTEM=="video4linux", KERNEL=="video*", ATTR{name}=="qcom-iris-decoder", SYMLINK+="video-dec0"
     '';
 
     systemd.packages = [ pkgs.tqftpserv ];

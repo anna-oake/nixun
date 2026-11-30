@@ -49,6 +49,30 @@ pkgs.buildLinux {
       name = "xun-board-integration";
       patch = ./board-integration.patch;
     }
+    {
+      name = "iris-session-list";
+      patch = ./iris-session-list.patch;
+    }
+    {
+      name = "iris-sm6225";
+      patch = ./iris-sm6225.patch;
+    }
+    {
+      name = "wcn3990-beacon-hints";
+      patch = ./wcn3990-beacon-hints.patch;
+    }
+    {
+      name = "xun-cameras";
+      patch = ./cameras.patch;
+    }
+    {
+      name = "sm6225-camss-phy";
+      patch = ./sm6225-camss-phy.patch;
+    }
+    {
+      name = "trion-pll-legacy-mode";
+      patch = ./trion-pll-legacy-mode.patch;
+    }
   ] ++ boardPatches;
   modDirVersion = "${version}-xun";
   defconfig = "xun_defconfig";
