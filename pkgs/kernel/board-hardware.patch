@@ -43,3 +43,15 @@
  		compatible = "focaltech,ft8203";
  		reg = <0>;
  		spi-max-frequency = <10000000>;
+@@ -823,9 +809,9 @@
+ 		status = "okay";
+ 	};
+ 
+-	lpasscc: clock-controller@a7ec000 {
++	lpasscc: clock-controller@a7e0000 {
+ 		compatible = "qcom,sm6115-lpasscc";
+-		reg = <0x0 0x0a7ec000 0x0 0x1000>;
++		reg = <0x0 0x0a7e0000 0x0 0x12000>;
+ 		#reset-cells = <1>;
+ 
+ 		status = "okay";
