@@ -5,6 +5,7 @@ let
   kernel = import ../pkgs/kernel { inherit pkgs xun tapas; };
   topology = pkgs.callPackage ../pkgs/audioreach-firmware { inherit xun audioreach; };
   firmware = pkgs.callPackage ../pkgs/xun-firmware { inherit ath10k; };
+  ucm = pkgs.callPackage ../pkgs/xun-ucm { inherit xun; };
   dspDir = "qcom/sm6225/xiaomi/xun";
   macType = lib.types.strMatching "[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}";
   # Use distinct, locally administered addresses if factory values are unavailable.
@@ -19,7 +20,7 @@ in
   imports = [
     ./boot.nix
     ./rtc.nix
-    (import ./sensors.nix { stockSensors = firmware.sensors; })
+    ./sensors.nix
   ];
 
   options.hardware.redmi-pad-se = {
@@ -54,6 +55,8 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    _module.args.xunSensorFirmware = firmware.sensors;
+
     boot = {
       kernelPackages = pkgs.linuxPackagesFor kernel;
       extraModulePackages = lib.optional (cfg.touchscreenVariant == "novatek-nt36532") (
@@ -88,15 +91,9 @@ in
       bluetooth.enable = lib.mkDefault true;
     };
 
-    environment.sessionVariables.ALSA_CONFIG_UCM2 =
-      "${pkgs.alsa-ucm-conf.overrideAttrs (old: {
-        postPatch = (old.postPatch or "") + ''
-          cp -r ${xun}/build/ucm2/. ucm2/
-          chmod u+w ucm2/Qualcomm/sm6225/xun
-          patch -d ucm2 -p1 < ${../pkgs/xun-ucm/audio-routing.patch}
-        '';
-      })}/share/alsa/ucm2";
+    environment.sessionVariables.ALSA_CONFIG_UCM2 = "${ucm}/share/alsa/ucm2";
 
+    # Tag the DMA heap before systemd's seat-late rules grant camera users access.
     services.udev.packages = [
       (pkgs.writeTextDir "lib/udev/rules.d/69-xun-camera.rules" ''
         SUBSYSTEM=="dma_heap", KERNEL=="system", TAG+="uaccess"

@@ -1,0 +1,139 @@
+From: SCOS100 <hsc100zz@gmail.com>
+Subject: [PATCH] Retain SM6225 SoundWire and LPASS setup
+
+--- a/drivers/soundwire/qcom.c
++++ b/drivers/soundwire/qcom.c
+@@ -1765,6 +1765,8 @@
+ 	pm_runtime_mark_last_busy(dev);
+ 	pm_runtime_set_active(dev);
+ 	pm_runtime_enable(dev);
++	if (of_machine_is_compatible("qcom,sm6225"))
++		pm_runtime_get_noresume(dev);
+ 
+ #ifdef CONFIG_DEBUG_FS
+ 	ctrl->debugfs = debugfs_create_dir("qualcomm-sdw", ctrl->bus.debugfs);
+@@ -1787,6 +1789,8 @@
+ 	struct qcom_swrm_ctrl *ctrl = dev_get_drvdata(&pdev->dev);
+ 
+ 	sdw_bus_master_delete(&ctrl->bus);
++	if (of_machine_is_compatible("qcom,sm6225"))
++		pm_runtime_put_noidle(&pdev->dev);
+ 	clk_disable_unprepare(ctrl->hclk);
+ }
+ 
+@@ -1820,7 +1824,11 @@
+ 		qcom_swrm_get_device_status(ctrl);
+ 		sdw_handle_slave_status(&ctrl->bus, ctrl->status);
+ 	} else {
+-		reset_control_reset(ctrl->audio_cgcr);
++		/* SM6225 loses manager programming across clock stop. */
++		if (of_machine_is_compatible("qcom,sm6225"))
++			qcom_swrm_init(ctrl);
++		else
++			reset_control_reset(ctrl->audio_cgcr);
+ 
+ 		if (ctrl->version == SWRM_VERSION_1_7_0) {
+ 			ctrl->reg_write(ctrl, SWRM_LINK_MANAGER_EE, ctrl->ee);
+--- a/sound/soc/codecs/lpass-rx-macro.c
++++ b/sound/soc/codecs/lpass-rx-macro.c
+@@ -5,6 +5,7 @@
+ #include <linux/module.h>
+ #include <linux/init.h>
+ #include <linux/io.h>
++#include <linux/of.h>
+ #include <linux/platform_device.h>
+ #include <linux/pm_clock.h>
+ #include <linux/pm_runtime.h>
+@@ -3919,6 +3920,13 @@
+ 	if (ret)
+ 		goto err_rpm_put;
+ 
++	/* Keep the SM6225 audio fabric powered while the driver is bound. */
++	if (of_machine_is_compatible("qcom,sm6225")) {
++		ret = devm_pm_runtime_get_noresume(dev);
++		if (ret)
++			goto err_rpm_put;
++	}
++
+ 	ret = pm_runtime_put_autosuspend(dev);
+ 	if (ret < 0)
+ 		dev_warn(dev, "runtime PM put failed after probe: %d\n", ret);
+--- a/sound/soc/codecs/lpass-tx-macro.c
++++ b/sound/soc/codecs/lpass-tx-macro.c
+@@ -5,6 +5,7 @@
+ #include <linux/init.h>
+ #include <linux/clk.h>
+ #include <linux/io.h>
++#include <linux/of.h>
+ #include <linux/platform_device.h>
+ #include <linux/pm_clock.h>
+ #include <linux/pm_runtime.h>
+@@ -2370,6 +2371,13 @@
+ 	if (ret)
+ 		goto err_rpm_put;
+ 
++	/* Keep the SM6225 audio fabric powered while the driver is bound. */
++	if (of_machine_is_compatible("qcom,sm6225")) {
++		ret = devm_pm_runtime_get_noresume(dev);
++		if (ret)
++			goto err_rpm_put;
++	}
++
+ 	ret = pm_runtime_put_autosuspend(dev);
+ 	if (ret < 0)
+ 		dev_warn(dev, "runtime PM put failed after probe: %d\n", ret);
+--- a/sound/soc/codecs/lpass-va-macro.c
++++ b/sound/soc/codecs/lpass-va-macro.c
+@@ -7,6 +7,7 @@
+ #include <linux/init.h>
+ #include <linux/io.h>
+ #include <linux/module.h>
++#include <linux/of.h>
+ #include <linux/of_clk.h>
+ #include <linux/of_platform.h>
+ #include <linux/platform_device.h>
+@@ -1508,6 +1509,10 @@
+ 		case 0:
+ 			version = LPASS_CODEC_VERSION_2_0;
+ 			break;
++		case 1:
++		case 2:
++			version = LPASS_CODEC_VERSION_2_1;
++			break;
+ 		case 5:
+ 			version = LPASS_CODEC_VERSION_2_5;
+ 			break;
+@@ -1693,6 +1698,13 @@
+ 		goto err_rpm_put;
+ 	}
+ 
++	/* Keep the SM6225 audio fabric powered while the driver is bound. */
++	if (of_machine_is_compatible("qcom,sm6225")) {
++		ret = devm_pm_runtime_get_noresume(dev);
++		if (ret)
++			goto err_rpm_put;
++	}
++
+ 	rpm_ret = pm_runtime_put_autosuspend(dev);
+ 	if (rpm_ret < 0)
+ 		dev_warn(dev, "runtime PM put failed after probe: %d\n", rpm_ret);
+--- a/sound/soc/codecs/wcd937x.c
++++ b/sound/soc/codecs/wcd937x.c
+@@ -2966,6 +2966,8 @@
+ 	pm_runtime_mark_last_busy(dev);
+ 	pm_runtime_set_active(dev);
+ 	pm_runtime_enable(dev);
++	if (of_machine_is_compatible("qcom,sm6225"))
++		pm_runtime_get_noresume(dev);
+ 	pm_runtime_idle(dev);
+ 
+ 	return 0;
+@@ -2976,6 +2978,8 @@
+ 	struct device *dev = &pdev->dev;
+ 
+ 	component_master_del(&pdev->dev, &wcd937x_comp_ops);
++	if (of_machine_is_compatible("qcom,sm6225"))
++		pm_runtime_put_noidle(&pdev->dev);
+ 
+ 	pm_runtime_disable(dev);
+ 	pm_runtime_set_suspended(dev);

@@ -1,6 +1,6 @@
 # nixun
 
-NixOS hardware support for the Xiaomi Redmi Pad SE 11-inch (`xun`, Snapdragon 680). The module builds the official Linux **7.2.1** stable source with SM6225 and tablet patches from the [upstream xun port](https://github.com/xushengfeng/redmi_pad_se_xun_linux/tree/f25fba528aa352b3706bba363c5b05444e03ebe8). The flake targets `nixos-unstable`. Your host configuration supplies the desktop, audio server, network manager, users, and root filesystem.
+NixOS hardware support for the Xiaomi Redmi Pad SE 11-inch (`xun`, Snapdragon 680). This branch targets [Linux 7.4-rc5](https://github.com/torvalds/linux/releases/tag/v7.4-rc5) and `nixos-unstable`. Your host configuration supplies the desktop, audio server, network manager, users, and root filesystem.
 
 ## Add the module
 
@@ -29,7 +29,7 @@ nixun.inputs.nixpkgs.follows = "nixpkgs";
 ]
 ```
 
-Use a unique hostname per tablet if you omit the factory addresses, since the module derives locally administered addresses from it.
+Use a unique hostname per tablet if you omit the factory addresses, since the module derives locally administered addresses from it. Earlier releases could retain the board port’s Wi-Fi address because the radio overlay lacked a compatible string. When upgrading, check any DHCP reservation against the configured Wi-Fi MAC.
 
 The module configures the board kernel, per-generation device tree, early firmware, ALSA UCM profile, and Qualcomm DSP services for Wi-Fi. It enables Mesa graphics and Bluetooth by default and defaults to USB peripheral mode. USB Power Delivery support is incomplete.
 
@@ -47,6 +47,14 @@ panel selected by the board device tree). Set
 `hardware.redmi-pad-se.useFirmwareFramebuffer = true` for a recovery console
 if native modesetting gives corrupt or blank output. This mode keeps the
 firmware display setup and rotates the text console 180°.
+
+## Kernel sources
+
+The [kernel package](pkgs/kernel/default.nix) applies the board support to the upstream release tarball. The [SM6225 patches](pkgs/kernel/sm6225) carry the platform, clocks, display, camera, audio and charger changes used by Xun. Xun uses eMMC, the SH366101 fuel gauge, FS1815 amplifiers and AudioReach. The Iris decoder shares Linux’s AR50LT implementation with QCM2290 and supplies the SM6225 clock, power and firmware settings.
+
+The platform changes derive from SCOS100’s [initial SoC support](https://gitlab.nura.eco/sm6225-mainline/kernels/linux-v.7.2.1/-/commit/650f459de5b9eb6f4f73728fd935d34677074965), [display catalog](https://gitlab.nura.eco/sm6225-mainline/kernels/linux-v.7.2.1/-/commit/8b6545f79b5ff3e589436c0746fc3014739dc12c), [driver integration](https://gitlab.nura.eco/sm6225-mainline/kernels/linux-v.7.2.1/-/commit/f5a976a8334c7563137352eaafe8d49a2a3b8c6a) and [camera and charger support](https://gitlab.nura.eco/sm6225-mainline/kernels/linux-v.7.2.1/-/commit/e127de2a6297931b1abce1fb5b13a415163c325e).
+
+The [generated board-files patch](pkgs/kernel/board-files.patch.nix) imports Xun’s DTS, panel, touch, battery and amplifier sources from the [board port](https://github.com/xushengfeng/redmi_pad_se_xun_linux/tree/f25fba528aa352b3706bba363c5b05444e03ebe8). It merges the pinned Tapas and Xun kernel configurations with NixOS settings. Both source revisions are recorded in [sources.nix](pkgs/sources.nix).
 
 ## Firmware
 
@@ -125,7 +133,7 @@ U-Boot reads the RAM ranges from Xiaomi's bootloader and updates the selected
 generation's device tree before starting Linux. If no usable firmware map is
 available, it falls back to the upstream device tree's 6 GiB layout.
 
-The default entry boots after `boot.loader.timeout` seconds (five by default).
+The default entry boots after `boot.loader.timeout` seconds (one second by default).
 Press a volume key during the countdown to pause, use the volume keys to
 select a generation, then press Power. The loader reads the entries generated
 by `boot.loader.generic-extlinux-compatible`; its `configurationLimit`

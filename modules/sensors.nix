@@ -1,20 +1,20 @@
-{ stockSensors }:
 {
   config,
   lib,
   pkgs,
+  xunSensorFirmware,
   ...
 }:
 
 let
   state = "/var/lib/xun-sensors";
-  sensorProxy = config.hardware.sensor.iio.package;
   cameraLight = pkgs.callPackage ../pkgs/xun-camera-light { };
   device = "dev-fastrpc\\x2dadsp.device";
   persist = "dev-disk-by\\x2dpartlabel-persist.device";
   firmware = "/dev/disk/by-partlabel/persist";
   hexagonrpc = pkgs.hexagonrpc.overrideAttrs (_: {
-    # The sensor DSP needs to update its registry during initialization.
+    # The fork supports the writable FastRPC registry used by this sensor DSP.
+    version = "0.5.0-unstable-2026-09-21";
     src = pkgs.fetchFromGitHub {
       owner = "FadyAckad";
       repo = "hexagonrpc";
@@ -25,7 +25,9 @@ let
 in
 {
   config = lib.mkIf config.hardware.redmi-pad-se.enable {
-    # SSC uses FastRPC, so it can use the proxy without the HID sensor module.
+    # The sensor DSP uses FastRPC. This board's kernel omits the HID sensor hub.
+    boot.initrd.availableKernelModules.hid-sensor-hub = lib.mkForce false;
+    hardware.sensor.iio.enable = lib.mkDefault true;
     hardware.sensor.iio.package = lib.mkDefault (
       pkgs.iio-sensor-proxy.overrideAttrs (old: {
         patches = (old.patches or [ ]) ++ [ ../pkgs/xun-camera-light/proxy.patch ];
@@ -37,10 +39,6 @@ in
         '';
       })
     );
-    environment.systemPackages = [ sensorProxy ];
-    services.dbus.packages = [ sensorProxy ];
-    services.udev.packages = [ sensorProxy ];
-    systemd.packages = [ sensorProxy ];
 
     users.groups.xun-sensors = { };
     users.users.xun-sensors = {
@@ -79,8 +77,8 @@ in
           umount "$work/source"
         fi
 
-        ln -sfn ${stockSensors}/config "${state}/sensors/config"
-        ln -sfn ${stockSensors}/sns_reg.conf "${state}/sensors/sns_reg.conf"
+        ln -sfn ${xunSensorFirmware}/config "${state}/sensors/config"
+        ln -sfn ${xunSensorFirmware}/sns_reg.conf "${state}/sensors/sns_reg.conf"
 
         # The firmware expects the Android sysfs attributes. Translate the
         # mainline SMEM values for the IDP platform and subtype zero.
@@ -119,7 +117,7 @@ in
       };
     };
 
-    systemd.services.iio-sensor-proxy = {
+    systemd.services.iio-sensor-proxy = lib.mkIf config.hardware.sensor.iio.enable {
       overrideStrategy = "asDropin";
       wants = [ "xun-sensors.service" ];
       after = [ "xun-sensors.service" ];

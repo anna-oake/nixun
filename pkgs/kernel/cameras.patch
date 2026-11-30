@@ -9,12 +9,14 @@
  &tlmm {
  	cam_sensor_mclk0_default: cam-sensor-mclk0-default {
  		pins = "gpio20";
-@@ -1171,8 +1171,6 @@
+@@ -1171,8 +1171,8 @@
  };
  
  &camss {
 -	pinctrl-names = "default";
 -	pinctrl-0 = <&cam_sensor_mclk0_default &cam_sensor_mclk1_default>;
++	vdd-csiphy-0p9-supply = <&pm6125_l4>;
++	vdd-csiphy-1p2-supply = <&pm6125_l18>;
  	status = "okay";
  
  	ports {

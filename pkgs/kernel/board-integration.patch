@@ -1,29 +1,18 @@
-diff --git a/arch/arm64/boot/dts/qcom/Makefile b/arch/arm64/boot/dts/qcom/Makefile
+Subject: [PATCH] Register the Xun DTB, panel, touchscreen, fuel gauge and amplifier
+
 --- a/arch/arm64/boot/dts/qcom/Makefile
 +++ b/arch/arm64/boot/dts/qcom/Makefile
-@@ -348,6 +348,7 @@
+@@ -392,6 +392,7 @@
+ dtb-$(CONFIG_ARCH_QCOM)	+= sm6125-xiaomi-ginkgo.dtb
  dtb-$(CONFIG_ARCH_QCOM)	+= sm6125-xiaomi-laurel-sprout.dtb
  dtb-$(CONFIG_ARCH_QCOM)	+= sm6125-xiaomi-willow.dtb
- dtb-$(CONFIG_ARCH_QCOM)	+= sm6225-xiaomi-spes-sm5602.dtb sm6225-xiaomi-spesn.dtb
 +dtb-$(CONFIG_ARCH_QCOM)	+= sm6225-xiaomi-xun.dtb
  dtb-$(CONFIG_ARCH_QCOM)	+= sm6350-sony-xperia-lena-pdx213.dtb
  dtb-$(CONFIG_ARCH_QCOM)	+= sm6375-sony-xperia-murray-pdx225.dtb
  dtb-$(CONFIG_ARCH_QCOM)	+= sm7125-xiaomi-curtana.dtb
---- a/arch/arm64/boot/dts/qcom/sm6225.dtsi
-+++ b/arch/arm64/boot/dts/qcom/sm6225.dtsi
-@@ -3319,3 +3319,3 @@ cci: cci@5c1b000 {
--			i2c-bus@0 {
-+			cci_i2c0: i2c-bus@0 {
- 				reg = <0>;
- 				clock-frequency = <100000>;
-@@ -3326,3 +3326,3 @@ cci: cci@5c1b000 {
--			i2c-bus@1 {
-+			cci_i2c1: i2c-bus@1 {
- 				reg = <1>;
- 				clock-frequency = <100000>;
 --- a/drivers/gpu/drm/panel/Kconfig
 +++ b/drivers/gpu/drm/panel/Kconfig
-@@ -1375,4 +1375,28 @@
+@@ -1467,4 +1467,29 @@
  	  Say Y here if you want to enable support for the Xinpeng
  	  XPP055C272 controller for 720x1280 LCD panels with MIPI/RGB/SPI
  	  system interfaces.
@@ -51,23 +40,23 @@ diff --git a/arch/arm64/boot/dts/qcom/Makefile b/arch/arm64/boot/dts/qcom/Makefi
 +	help
 +	  Say Y here if you want to enable support for the Xiaomi M84 42 03 0c
 +	  panel found in the Redmi Pad SE (xun).
++
  endmenu
 --- a/drivers/gpu/drm/panel/Makefile
 +++ b/drivers/gpu/drm/panel/Makefile
-@@ -133,3 +133,6 @@
+@@ -141,3 +141,6 @@
+ obj-$(CONFIG_DRM_PANEL_VISIONOX_R66451) += panel-visionox-r66451.o
  obj-$(CONFIG_DRM_PANEL_WIDECHIPS_WS2401) += panel-widechips-ws2401.o
- obj-$(CONFIG_DRM_PANEL_XIAOMI_K7_38_0C_0B) += panel-xiaomi-k7-38-0c-0b.o
  obj-$(CONFIG_DRM_PANEL_XINPENG_XPP055C272) += panel-xinpeng-xpp055c272.o
 +obj-$(CONFIG_DRM_PANEL_XIAOMI_M84_35_03_0B) += panel-xiaomi-m84-35-03-0b.o
 +obj-$(CONFIG_DRM_PANEL_XIAOMI_M84_36_02_0A) += panel-xiaomi-m84-36-02-0a.o
 +obj-$(CONFIG_DRM_PANEL_XIAOMI_M84_42_03_0C) += panel-xiaomi-m84-42-03-0c.o
 --- a/drivers/power/supply/Kconfig
 +++ b/drivers/power/supply/Kconfig
-@@ -1214,4 +1214,12 @@
- 	  by the Xiaomi nopmi charger policy driver. Selected
- 	  automatically, no prompt.
+@@ -1203,4 +1203,11 @@
  
-+
+ 	  Say Y or M here if you have an Apple Silicon based Mac.
+ 
 +config SH366101
 +	tristate "SinoWealth SH366101 battery fuel gauge"
 +	depends on I2C
@@ -78,17 +67,17 @@ diff --git a/arch/arm64/boot/dts/qcom/Makefile b/arch/arm64/boot/dts/qcom/Makefi
  endif # POWER_SUPPLY
 --- a/drivers/power/supply/Makefile
 +++ b/drivers/power/supply/Makefile
-@@ -138,3 +138,4 @@
- obj-$(CONFIG_PMIC_VOTER)	+= pmic-voter.o
- obj-y				+= battery_secret/
- obj-y				+= nopmi/
+@@ -135,3 +135,4 @@
+ obj-$(CONFIG_FUEL_GAUGE_MM8013)	+= mm8013.o
+ obj-$(CONFIG_MACSMC_POWER)	+= macsmc-power.o
+ obj-$(CONFIG_CHARGER_MAX77759)	+= max77759_charger.o
 +obj-$(CONFIG_SH366101)	+= sh366101.o
 --- a/sound/soc/codecs/Kconfig
 +++ b/sound/soc/codecs/Kconfig
-@@ -2923,3 +2923,12 @@
+@@ -2998,4 +2998,12 @@
+ 	select SND_SOC_LPASS_MACRO_COMMON
  	tristate "Qualcomm TX Macro in LPASS(Low Power Audio SubSystem)"
  
- endmenu
 +config SND_SOC_FS1815
 +	tristate "Foursemi FS1815 speaker amplifier"
 +	depends on I2C
@@ -97,10 +86,10 @@ diff --git a/arch/arm64/boot/dts/qcom/Makefile b/arch/arm64/boot/dts/qcom/Makefi
 +	  Redmi Pad SE. The driver loads the board preset and powers the
 +	  amplifier through the ASoC playback path.
 +
-+
+ endmenu
 --- a/sound/soc/codecs/Makefile
 +++ b/sound/soc/codecs/Makefile
-@@ -892,3 +892,5 @@
+@@ -905,3 +905,5 @@
  
  # Mux
  obj-$(CONFIG_SND_SOC_SIMPLE_MUX)	+= snd-soc-simple-mux.o
@@ -108,11 +97,10 @@ diff --git a/arch/arm64/boot/dts/qcom/Makefile b/arch/arm64/boot/dts/qcom/Makefi
 +obj-$(CONFIG_SND_SOC_FS1815) += snd-soc-fs1815.o
 --- a/drivers/input/touchscreen/Kconfig
 +++ b/drivers/input/touchscreen/Kconfig
-@@ -1416,4 +1416,12 @@
+@@ -1414,4 +1414,11 @@
  	  To compile this driver as a module, choose M here: the
  	  module will be called himax_hx83112b.
  
-+
 +config TOUCHSCREEN_FT8203
 +	tristate "FocalTech FT8203 SPI touchscreen"
 +	depends on SPI
@@ -123,7 +111,7 @@ diff --git a/arch/arm64/boot/dts/qcom/Makefile b/arch/arm64/boot/dts/qcom/Makefi
  endif
 --- a/drivers/input/touchscreen/Makefile
 +++ b/drivers/input/touchscreen/Makefile
-@@ -120,3 +120,4 @@
+@@ -119,3 +119,4 @@
  obj-$(CONFIG_TOUCHSCREEN_IQS7211)	+= iqs7211.o
  obj-$(CONFIG_TOUCHSCREEN_ZINITIX)	+= zinitix.o
  obj-$(CONFIG_TOUCHSCREEN_HIMAX_HX83112B)	+= himax_hx83112b.o

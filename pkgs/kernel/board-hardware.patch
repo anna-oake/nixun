@@ -1,0 +1,45 @@
+--- a/arch/arm64/boot/dts/qcom/sm6225-xiaomi-xun.dts
++++ b/arch/arm64/boot/dts/qcom/sm6225-xiaomi-xun.dts
+@@ -97,13 +97,6 @@
+ 		};
+ 	};
+ 
+-	/* Stock vibrator_gpio: the motor runs while PM6125 GPIO8 is high */
+-	vibrator {
+-		compatible = "gpio-vibrator";
+-		enable-gpios = <&pm6125_gpios 8 GPIO_ACTIVE_HIGH>;
+-		pinctrl-0 = <&vib_en_default>;
+-		pinctrl-names = "default";
+-	};
+ };
+ 
+ &xo_board {
+@@ -174,18 +167,11 @@
+ };
+ 
+ &pm6125_rtc {
+-	allow-set-time;
++	/* The SPMI arbiter grants Linux read-only access. */
+ 	status = "okay";
+ };
+ 
+ &pm6125_gpios {
+-	vib_en_default: vib-en-default-state {
+-		pins = "gpio8";
+-		function = "normal";
+-		power-source = <0>;
+-		output-low;
+-	};
+-
+ 	vol_up_n: vol-up-n-state {
+ 		pins = "gpio5";
+ 		function = "normal";
+@@ -579,7 +565,7 @@
+ &spi0 {
+ 	status = "okay";
+ 
+-	touchscreen@0 {
++	touchscreen: touchscreen@0 {
+ 		compatible = "focaltech,ft8203";
+ 		reg = <0>;
+ 		spi-max-frequency = <10000000>;

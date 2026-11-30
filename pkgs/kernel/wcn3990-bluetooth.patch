@@ -1,0 +1,30 @@
+Subject: [PATCH] Bluetooth: keep in-band sleep disabled on Xun
+
+Adapted from the xushengfeng Xun port.
+
+--- a/drivers/bluetooth/hci_qca.c
++++ b/drivers/bluetooth/hci_qca.c
+@@ -2066,7 +2066,9 @@
+ 	ret = qca_uart_setup(hdev, qca_baudrate, soc_type, ver,
+ 			firmware_name, rampatch_name);
+ 	if (!ret) {
+-		clear_bit(QCA_IBS_DISABLED, &qca->flags);
++		/* The WCN3990 on Xun stops answering HCI commands after IBS. */
++		if (!of_machine_is_compatible("xiaomi,xun"))
++			clear_bit(QCA_IBS_DISABLED, &qca->flags);
+ 		qca_debugfs_init(hdev);
+ 		hu->hdev->hw_error = qca_hw_error;
+ 		hu->hdev->reset = qca_reset;
+@@ -2716,6 +2718,12 @@
+ 	    !test_bit(QCA_SSR_TRIGGERED, &qca->flags))
+ 		return 0;
+ 
++	/* No sleep handshake is expected on Xun outside subsystem recovery. */
++	if (of_machine_is_compatible("xiaomi,xun") &&
++	    test_bit(QCA_IBS_DISABLED, &qca->flags) &&
++	    !test_bit(QCA_SSR_TRIGGERED, &qca->flags))
++		return 0;
++
+ 	if (test_bit(QCA_IBS_DISABLED, &qca->flags) ||
+ 	    test_bit(QCA_SSR_TRIGGERED, &qca->flags)) {
+ 		wait_timeout = test_bit(QCA_SSR_TRIGGERED, &qca->flags) ?

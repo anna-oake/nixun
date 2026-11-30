@@ -1,0 +1,248 @@
+From: SCOS100 <hsc100zz@gmail.com>
+Subject: [PATCH] Enable the SM6225 display pipeline and Adreno GPU
+
+DPU 6.10 shares SM6375's register layout. Reuse its catalog while
+keeping SM6225's revision, discrete clock rates and PLL handoff behavior.
+
+---
+--- a/Documentation/devicetree/bindings/phy/qcom,dsi-phy-7nm.yaml
++++ b/Documentation/devicetree/bindings/phy/qcom,dsi-phy-7nm.yaml
+@@ -39,6 +39,9 @@
+               - qcom,qcs8300-dsi-phy-5nm
+               - qcom,sc8280xp-dsi-phy-5nm
+           - const: qcom,sa8775p-dsi-phy-5nm
++      - items:
++          - const: qcom,sm6225-dsi-phy-7nm
++          - const: qcom,sm6375-dsi-phy-7nm
+ 
+   reg:
+     items:
+--- a/drivers/gpu/drm/msm/adreno/a6xx_catalog.c
++++ b/drivers/gpu/drm/msm/adreno/a6xx_catalog.c
+@@ -766,7 +766,9 @@
+ 		.speedbins = ADRENO_SPEEDBINS(
+ 			{ 0,   0 },
+ 			{ 206, 1 },
++			{ 235, 1 }, /* SM6225 */
+ 			{ 200, 2 },
++			{ 216, 2 }, /* SM6225 */
+ 			{ 157, 3 },
+ 			{ 127, 4 },
+ 		),
+--- /dev/null
++++ b/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_6_10_sm6225.h
+@@ -0,0 +1,39 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ * Copyright (c) 2022. Qualcomm Innovation Center, Inc. All rights reserved.
++ * Copyright (c) 2015-2018, 2020 The Linux Foundation. All rights reserved.
++ * Copyright (c) 2023, Linaro Limited
++ */
++
++#ifndef _DPU_6_10_SM6225_H
++#define _DPU_6_10_SM6225_H
++
++/* DPU 6.10 shares the register layout and performance data of SM6375. */
++static const struct dpu_mdss_version sm6225_mdss_ver = {
++	.core_major_ver = 6,
++	.core_minor_ver = 10,
++};
++
++const struct dpu_mdss_cfg dpu_sm6225_cfg = {
++	.mdss_ver = &sm6225_mdss_ver,
++	.caps = &sm6375_dpu_caps,
++	.mdp = &sm6375_mdp,
++	.ctl_count = ARRAY_SIZE(sm6375_ctl),
++	.ctl = sm6375_ctl,
++	.sspp_count = ARRAY_SIZE(sm6375_sspp),
++	.sspp = sm6375_sspp,
++	.mixer_count = ARRAY_SIZE(sm6375_lm),
++	.mixer = sm6375_lm,
++	.dspp_count = ARRAY_SIZE(sm6375_dspp),
++	.dspp = sm6375_dspp,
++	.dsc_count = ARRAY_SIZE(sm6375_dsc),
++	.dsc = sm6375_dsc,
++	.pingpong_count = ARRAY_SIZE(sm6375_pp),
++	.pingpong = sm6375_pp,
++	.intf_count = ARRAY_SIZE(sm6375_intf),
++	.intf = sm6375_intf,
++	.vbif = &sdm845_vbif,
++	.perf = &sm6375_perf_data,
++};
++
++#endif
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_core_perf.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_core_perf.c
+@@ -394,6 +394,17 @@
+ 			return 0;
+ 
+ 		clk_rate = min(clk_rate, kms->perf.max_core_clk_rate);
++		if (kms->catalog == &dpu_sm6225_cfg) {
++			unsigned long rate = clk_rate;
++			struct dev_pm_opp *opp;
++
++			/* SM6225 DISPCC uses the discrete rates in its OPP table. */
++			opp = dev_pm_opp_find_freq_ceil(&kms->pdev->dev, &rate);
++			if (IS_ERR(opp))
++				return PTR_ERR(opp);
++			dev_pm_opp_put(opp);
++			clk_rate = rate;
++		}
+ 		ret = dev_pm_opp_set_rate(&kms->pdev->dev, clk_rate);
+ 		if (ret) {
+ 			DPU_ERROR("failed to set core clock rate %llu\n", clk_rate);
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.c
+@@ -782,6 +782,7 @@
+ #include "catalog/dpu_6_4_sm6350.h"
+ #include "catalog/dpu_6_5_qcm2290.h"
+ #include "catalog/dpu_6_9_sm6375.h"
++#include "catalog/dpu_6_10_sm6225.h"
+ 
+ #include "catalog/dpu_7_0_sm8350.h"
+ #include "catalog/dpu_7_2_sc7280.h"
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.h
+@@ -785,6 +785,7 @@
+ extern const struct dpu_mdss_cfg dpu_sm6115_cfg;
+ extern const struct dpu_mdss_cfg dpu_sm6125_cfg;
+ extern const struct dpu_mdss_cfg dpu_sm6150_cfg;
++extern const struct dpu_mdss_cfg dpu_sm6225_cfg;
+ extern const struct dpu_mdss_cfg dpu_sm6350_cfg;
+ extern const struct dpu_mdss_cfg dpu_qcm2290_cfg;
+ extern const struct dpu_mdss_cfg dpu_sm6375_cfg;
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
+@@ -1503,6 +1503,7 @@
+ 	{ .compatible = "qcom,sm6115-dpu", .data = &dpu_sm6115_cfg, },
+ 	{ .compatible = "qcom,sm6125-dpu", .data = &dpu_sm6125_cfg, },
+ 	{ .compatible = "qcom,sm6150-dpu", .data = &dpu_sm6150_cfg, },
++	{ .compatible = "qcom,sm6225-dpu", .data = &dpu_sm6225_cfg, },
+ 	{ .compatible = "qcom,sm6350-dpu", .data = &dpu_sm6350_cfg, },
+ 	{ .compatible = "qcom,sm6375-dpu", .data = &dpu_sm6375_cfg, },
+ 	{ .compatible = "qcom,sm7150-dpu", .data = &dpu_sm7150_cfg, },
+--- a/drivers/gpu/drm/msm/dsi/phy/dsi_phy_7nm.c
++++ b/drivers/gpu/drm/msm/dsi/phy/dsi_phy_7nm.c
+@@ -8,6 +8,8 @@
+ #include <linux/clk.h>
+ #include <linux/clk-provider.h>
+ #include <linux/iopoll.h>
++#include <linux/of.h>
++#include <linux/pm_runtime.h>
+ 
+ #include "dsi_phy.h"
+ #include "dsi.xml.h"
+@@ -81,6 +83,7 @@
+ 	struct clk_hw clk_hw;
+ 
+ 	struct msm_dsi_phy *phy;
++	bool sm6225;
+ 
+ 	u64 vco_current_rate;
+ 
+@@ -414,6 +417,8 @@
+ 
+ 	data = readl(pll->phy->base + REG_DSI_7nm_PHY_CMN_CTRL_0);
+ 	data &= ~DSI_7nm_PHY_CMN_CTRL_0_PLL_SHUTDOWNB;
++	if (pll->sm6225)
++		data &= ~DSI_7nm_PHY_CMN_CTRL_0_DIGTOP_PWRDN_B;
+ 	writel(0, pll->phy->pll_base + REG_DSI_7nm_PHY_PLL_SYSTEM_MUXES);
+ 	writel(data, pll->phy->base + REG_DSI_7nm_PHY_CMN_CTRL_0);
+ 	spin_unlock_irqrestore(&pll->pll_enable_lock, flags);
+@@ -434,6 +439,8 @@
+ 
+ 	data = readl(pll->phy->base + REG_DSI_7nm_PHY_CMN_CTRL_0);
+ 	data |= DSI_7nm_PHY_CMN_CTRL_0_PLL_SHUTDOWNB;
++	if (pll->sm6225)
++		data |= DSI_7nm_PHY_CMN_CTRL_0_DIGTOP_PWRDN_B;
+ 	writel(data, pll->phy->base + REG_DSI_7nm_PHY_CMN_CTRL_0);
+ 
+ 	writel(0xc0, pll->phy->pll_base + REG_DSI_7nm_PHY_PLL_SYSTEM_MUXES);
+@@ -740,7 +747,12 @@
+ 	struct device *dev = &pll_7nm->phy->pdev->dev;
+ 	struct clk_hw *hw, *pll_out_div, *pll_bit, *pll_by_2_bit;
+ 	struct clk_hw *pll_post_out_div, *phy_pll_out_dsi_parent;
++	u8 div_flags = CLK_DIVIDER_ONE_BASED;
+ 	int ret;
++
++	/* ABL may hand over the SM6225 PLL with a zero divider. */
++	if (pll_7nm->sm6225)
++		div_flags |= CLK_DIVIDER_ALLOW_ZERO;
+ 
+ 	DBG("DSI%d", pll_7nm->phy->id);
+ 
+@@ -769,7 +781,7 @@
+ 	pll_bit = devm_clk_hw_register_divider_parent_hw(dev, clk_name,
+ 			pll_out_div, CLK_SET_RATE_PARENT,
+ 			pll_7nm->phy->base + REG_DSI_7nm_PHY_CMN_CLK_CFG0,
+-			0, 4, CLK_DIVIDER_ONE_BASED, &pll_7nm->postdiv_lock);
++			0, 4, div_flags, &pll_7nm->postdiv_lock);
+ 	if (IS_ERR(pll_bit)) {
+ 		ret = PTR_ERR(pll_bit);
+ 		goto fail;
+@@ -842,7 +854,7 @@
+ 	hw = devm_clk_hw_register_divider_parent_hw(dev, clk_name,
+ 			phy_pll_out_dsi_parent, 0,
+ 			pll_7nm->phy->base + REG_DSI_7nm_PHY_CMN_CLK_CFG0,
+-			4, 4, CLK_DIVIDER_ONE_BASED, &pll_7nm->postdiv_lock);
++			4, 4, div_flags, &pll_7nm->postdiv_lock);
+ 	if (IS_ERR(hw)) {
+ 		ret = PTR_ERR(hw);
+ 		goto fail;
+@@ -867,6 +879,14 @@
+ 	if (!pll_7nm)
+ 		return -ENOMEM;
+ 
++	pll_7nm->sm6225 = of_device_is_compatible(pdev->dev.of_node, "qcom,sm6225-dsi-phy-7nm");
++	/* Keep the register interface powered while reading the firmware PLL state. */
++	if (pll_7nm->sm6225) {
++		ret = pm_runtime_resume_and_get(&pdev->dev);
++		if (ret < 0)
++			return ret;
++	}
++
+ 	DBG("DSI PLL%d", phy->id);
+ 
+ 	pll_7nm_list[phy->id] = pll_7nm;
+@@ -881,7 +901,8 @@
+ 	ret = pll_7nm_register(pll_7nm, phy->provided_clocks->hws);
+ 	if (ret) {
+ 		DRM_DEV_ERROR(&pdev->dev, "failed to register PLL: %d\n", ret);
+-		return ret;
++		pll_7nm_list[phy->id] = NULL;
++		goto out_put;
+ 	}
+ 
+ 	phy->vco_hw = &pll_7nm->clk_hw;
+@@ -895,7 +916,10 @@
+ 	if (!dsi_pll_7nm_vco_recalc_rate(&pll_7nm->clk_hw, VCO_REF_CLK_RATE))
+ 		pll_7nm->vco_current_rate = pll_7nm->phy->cfg->min_pll_rate;
+ 
+-	return 0;
++out_put:
++	if (pll_7nm->sm6225)
++		pm_runtime_put_sync(&pdev->dev);
++	return ret;
+ }
+ 
+ static int dsi_phy_hw_v4_0_is_pll_on(struct msm_dsi_phy *phy)
+--- a/drivers/gpu/drm/msm/msm_mdss.c
++++ b/drivers/gpu/drm/msm/msm_mdss.c
+@@ -560,6 +560,7 @@
+ 	{ .compatible = "qcom,sm6115-mdss", .data = &data_76k8 },
+ 	{ .compatible = "qcom,sm6125-mdss", .data = &data_76k8 },
+ 	{ .compatible = "qcom,sm6150-mdss", .data = &data_76k8 },
++	{ .compatible = "qcom,sm6225-mdss", .data = &data_76k8 },
+ 	{ .compatible = "qcom,sm6350-mdss", .data = &data_76k8 },
+ 	{ .compatible = "qcom,sm6375-mdss", .data = &data_76k8 },
+ 	{ .compatible = "qcom,sm7150-mdss", .data = &data_76k8 },
+--- a/drivers/soc/qcom/ubwc_config.c
++++ b/drivers/soc/qcom/ubwc_config.c
+@@ -163,6 +163,7 @@
+ 	{ .compatible = "qcom,sm6115", .data = &ubwc_1_0_hbb14, },
+ 	{ .compatible = "qcom,sm6125", .data = &ubwc_1_0_hbb14, },
+ 	{ .compatible = "qcom,sm6150", .data = &ubwc_2_0_hbb14, },
++	{ .compatible = "qcom,sm6225", .data = &ubwc_1_0_hbb14, },
+ 	{ .compatible = "qcom,sm6350", .data = &ubwc_2_0_hbb14, },
+ 	{ .compatible = "qcom,sm6375", .data = &ubwc_2_0_hbb14, },
+ 	{ .compatible = "qcom,sm7125", .data = &ubwc_2_0_hbb14, },

@@ -10,7 +10,7 @@
 #include <linux/input/touchscreen.h>
 #include <linux/interrupt.h>
 #include <linux/module.h>
-#include <linux/of_irq.h>
+#include <linux/property.h>
 #include <linux/regulator/consumer.h>
 #include <linux/spi/spi.h>
 #include <linux/unaligned.h>
@@ -246,7 +246,6 @@ static irqreturn_t nvt_irq(int irq, void *data)
 	struct nvt_ts *ts = data;
 	u8 frame[NVT_FRAME];
 	u8 checksum = 0;
-	bool touched = false;
 	unsigned int i;
 
 	if (nvt_read(ts, NVT_EVENT, frame, sizeof(frame)))
@@ -269,9 +268,7 @@ static irqreturn_t nvt_irq(int irq, void *data)
 		input_mt_slot(ts->input, id - 1);
 		input_mt_report_slot_state(ts->input, MT_TOOL_FINGER, true);
 		touchscreen_report_pos(ts->input, &ts->properties, x, y, true);
-		touched = true;
 	}
-	input_report_key(ts->input, BTN_TOUCH, touched);
 	input_mt_sync_frame(ts->input);
 	input_sync(ts->input);
 	return IRQ_HANDLED;
@@ -281,13 +278,13 @@ static int nvt_probe(struct spi_device *spi)
 {
 	struct device *dev = &spi->dev;
 	const struct firmware *firmware;
+	const char *firmware_name = NVT_FIRMWARE;
 	struct nvt_ts *ts;
 	struct input_dev *input;
-	int irq, ret;
+	int ret;
 
-	irq = of_irq_get(dev->of_node, 0);
-	if (irq <= 0)
-		return dev_err_probe(dev, irq ?: -EINVAL, "cannot map touchscreen interrupt\n");
+	if (!spi->irq)
+		return dev_err_probe(dev, -EINVAL, "missing touchscreen interrupt\n");
 
 	ts = devm_kzalloc(dev, sizeof(*ts), GFP_KERNEL);
 	if (!ts)
@@ -308,7 +305,8 @@ static int nvt_probe(struct spi_device *spi)
 	ret = nvt_check_id(ts);
 	if (ret)
 		return dev_err_probe(dev, ret, "cannot identify NT36532\n");
-	ret = request_firmware(&firmware, NVT_FIRMWARE, dev);
+	device_property_read_string(dev, "firmware-name", &firmware_name);
+	ret = request_firmware(&firmware, firmware_name, dev);
 	if (ret)
 		return dev_err_probe(dev, ret, "cannot load touchscreen firmware\n");
 	ret = nvt_upload(ts, firmware);
@@ -322,7 +320,6 @@ static int nvt_probe(struct spi_device *spi)
 	ts->input = input;
 	input->name = "Novatek NT36532 Touchscreen";
 	input->id.bustype = BUS_SPI;
-	input_set_capability(input, EV_KEY, BTN_TOUCH);
 	input_set_abs_params(input, ABS_MT_POSITION_X, 0, NVT_WIDTH - 1, 0, 0);
 	input_set_abs_params(input, ABS_MT_POSITION_Y, 0, NVT_HEIGHT - 1, 0, 0);
 	touchscreen_parse_properties(input, true, &ts->properties);
@@ -332,8 +329,8 @@ static int nvt_probe(struct spi_device *spi)
 	ret = input_register_device(input);
 	if (ret)
 		return ret;
-	ret = devm_request_threaded_irq(dev, irq, NULL, nvt_irq,
-					IRQF_ONESHOT | IRQF_TRIGGER_RISING, dev_name(dev), ts);
+	ret = devm_request_threaded_irq(dev, spi->irq, NULL, nvt_irq,
+					IRQF_ONESHOT, dev_name(dev), ts);
 	if (ret)
 		return dev_err_probe(dev, ret, "cannot request touchscreen interrupt\n");
 

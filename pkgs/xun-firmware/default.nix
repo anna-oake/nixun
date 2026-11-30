@@ -71,6 +71,8 @@ stdenvNoCC.mkDerivation {
 
   dontConfigure = true;
   dontBuild = true;
+  # Install the signed firmware exactly as supplied by the device vendor.
+  dontFixup = true;
 
   unpackPhase = ''
     runHook preUnpack
@@ -132,6 +134,9 @@ stdenvNoCC.mkDerivation {
       "qca/crbtfw13.tlv"
       "qca/crnv13.bin"
       "${dspDir}/adsp.mdt"
-    ] ++ map (n: "${dspDir}/adsp.b${lib.fixedWidthNumber 2 n}") (lib.remove 11 (lib.range 0 35));
+      "${dspDir}/adsp.b[0-9][0-9]"
+    ];
   };
+
+  meta.sourceProvenance = [ lib.sourceTypes.binaryFirmware ];
 }
