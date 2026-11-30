@@ -7,14 +7,6 @@ let
   firmware = pkgs.callPackage ../pkgs/xun-firmware { inherit ath10k; };
   ucm = pkgs.callPackage ../pkgs/xun-ucm { inherit xun; };
   dspDir = "qcom/sm6225/xiaomi/xun";
-  macType = lib.types.strMatching "[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}";
-  # Use distinct, locally administered addresses if factory values are unavailable.
-  defaultMac = suffix:
-    let
-      hash = builtins.hashString "sha256" "xun:${config.networking.hostName}:${suffix}";
-      octets = map (offset: builtins.substring offset 2 hash) [ 0 2 4 6 8 ];
-    in
-    lib.concatStringsSep ":" ([ "02" ] ++ octets);
 in
 {
   imports = [
@@ -39,18 +31,6 @@ in
       type = lib.types.enum [ "focaltech-ft8203" "novatek-nt36532" ];
       default = "focaltech-ft8203";
       description = "Touchscreen controller fitted to the tablet.";
-    };
-    wifiMac = lib.mkOption {
-      type = macType;
-      default = defaultMac "wifi";
-      defaultText = lib.literalExpression "a locally administered address derived from networking.hostName";
-      description = "Tablet's Wi-Fi MAC address in conventional byte order.";
-    };
-    bluetoothMac = lib.mkOption {
-      type = macType;
-      default = defaultMac "bluetooth";
-      defaultText = lib.literalExpression "a locally administered address derived from networking.hostName";
-      description = "Tablet's Bluetooth address in conventional byte order.";
     };
   };
 

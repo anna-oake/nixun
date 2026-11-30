@@ -4,9 +4,13 @@ let
   cfg = config.hardware.redmi-pad-se;
   dt = config.hardware.deviceTree;
   inherit (pkgs.callPackage ../pkgs/sources.nix { }) tapas;
-  macBytes = mac: lib.splitString ":" mac;
-  wifiBytes = lib.concatStringsSep " " (macBytes cfg.wifiMac);
-  bluetoothBytes = lib.concatStringsSep " " (lib.reverseList (macBytes cfg.bluetoothMac));
+  fallbackMacBytes = radio:
+    let
+      hash = builtins.hashString "sha256" "xun:${config.networking.hostName}:${radio}";
+    in
+    [ "02" ] ++ map (offset: builtins.substring offset 2 hash) [ 0 2 4 6 8 ];
+  wifiBytes = lib.concatStringsSep " " (fallbackMacBytes "wifi");
+  bluetoothBytes = lib.concatStringsSep " " (lib.reverseList (fallbackMacBytes "bluetooth"));
 in
 {
   config = lib.mkIf cfg.enable {

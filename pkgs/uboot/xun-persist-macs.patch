@@ -1,0 +1,77 @@
+--- a/arch/arm/mach-snapdragon/of_fixup.c
++++ b/arch/arm/mach-snapdragon/of_fixup.c
+@@ -25,6 +25,11 @@
+ #include <dm/lists.h>
+ #include <event.h>
+ #include <fdt_support.h>
++#include <fs.h>
++#include <hexdump.h>
++#include <mapmem.h>
++#include <memalign.h>
++#include <net-common.h>
+ #include <linux/errno.h>
+ #include <linker_lists.h>
+ #include <stdlib.h>
+@@ -283,7 +288,60 @@
+ 
+ EVENT_SPY_FULL(EVT_OF_LIVE_BUILT, qcom_of_fixup_nodes);
+ 
+-int ft_board_setup(void __maybe_unused *blob, struct bd_info __maybe_unused *bd)
+-{
++static bool xun_read_mac(const char *path, const char *key, u8 *addr)
++{
++	ALLOC_CACHE_ALIGN_BUFFER(char, buf, 512);
++	size_t key_len = strlen(key);
++	char *cursor = buf, *line;
++	loff_t len;
++
++	if (fs_set_blk_dev("mmc", "0#persist", FS_TYPE_EXT) ||
++	    fs_read(path, map_to_sysmem(buf), 0, 512, &len) ||
++	    len <= 0 || len >= 512 || memchr(buf, '\0', len))
++		return false;
++
++	buf[len] = '\0';
++	while ((line = strsep(&cursor, "\r\n"))) {
++		if (!*line || strncmp(line, key, key_len))
++			continue;
++
++		line += key_len;
++		return strlen(line) == 2 * ETH_ALEN &&
++		       !hex2bin(addr, line, ETH_ALEN) &&
++		       !is_zero_ethaddr(addr) && !is_broadcast_ethaddr(addr);
++	}
++
++	return false;
++}
++
++static void xun_set_mac(void *blob, const char *compatible, const char *prop,
++			const u8 *addr)
++{
++	int node = fdt_node_offset_by_compatible(blob, -1, compatible);
++
++	if (node >= 0)
++		fdt_setprop_inplace(blob, node, prop, addr, ETH_ALEN);
++}
++
++int ft_board_setup(void *blob, struct bd_info __maybe_unused *bd)
++{
++	u8 addr[ETH_ALEN];
++	int i;
++
++	if (!IS_ENABLED(CONFIG_FS_EXT4) ||
++	    fdt_node_check_compatible(blob, 0, "xiaomi,xun"))
++		return 0;
++
++	if (xun_read_mac("/wlan/wlan_mac.bin", "Intf0MacAddress=", addr) &&
++	    !is_multicast_ethaddr(addr))
++		xun_set_mac(blob, "qcom,wcn3990-wifi", "local-mac-address", addr);
++
++	if (xun_read_mac("/wlan/bt_mac.bin", "", addr)) {
++		/* local-bd-address uses Bluetooth (little-endian) byte order. */
++		for (i = 0; i < ETH_ALEN / 2; i++)
++			swap(addr[i], addr[ETH_ALEN - 1 - i]);
++		xun_set_mac(blob, "qcom,wcn3990-bt", "local-bd-address", addr);
++	}
++
+ 	return 0;
+ }

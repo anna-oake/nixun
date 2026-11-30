@@ -18,18 +18,13 @@ nixun.inputs.nixpkgs.follows = "nixpkgs";
   inputs.nixun.nixosModules.redmi-pad-se
   {
     nixpkgs.hostPlatform = "aarch64-linux";
-    hardware.redmi-pad-se = {
-      enable = true;
-      # Optional factory addresses in ordinary colon-separated order.
-      # wifiMac = "xx:xx:xx:xx:xx:xx";
-      # bluetoothMac = "xx:xx:xx:xx:xx:xx";
-    };
+    hardware.redmi-pad-se.enable = true;
   }
   ./configuration.nix
 ]
 ```
 
-Use a unique hostname per tablet if you omit the factory addresses, since the module derives locally administered addresses from it. Earlier releases could retain the board port’s Wi-Fi address because the radio overlay lacked a compatible string. When upgrading, check any DHCP reservation against the configured Wi-Fi MAC.
+U-Boot reads the tablet’s factory Wi-Fi and Bluetooth addresses from `/wlan/wlan_mac.bin` and `/wlan/bt_mac.bin` on the Xiaomi `persist` partition. If either address is missing or invalid, that radio uses a stable, locally administered address derived from `networking.hostName`. Give each tablet a unique hostname. Existing installations need the updated boot image to read the factory addresses. Check any DHCP reservation when switching to the factory Wi-Fi address.
 
 The module configures the board kernel, per-generation device tree, early firmware, ALSA UCM profile, and Qualcomm DSP services for Wi-Fi. It enables Mesa graphics and Bluetooth by default and defaults to USB peripheral mode. USB Power Delivery support is incomplete.
 

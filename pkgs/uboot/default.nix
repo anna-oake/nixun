@@ -17,6 +17,7 @@ in
   extraPatches = [
     ./extlinux-buttons.patch
     ./xun-abl-memory.patch
+    ./xun-persist-macs.patch
   ];
   extraConfig = ''
     CONFIG_CMD_SYSBOOT=y
