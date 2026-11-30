@@ -134,8 +134,7 @@ stdenvNoCC.mkDerivation {
       "qca/crbtfw13.tlv"
       "qca/crnv13.bin"
       "${dspDir}/adsp.mdt"
-      "${dspDir}/adsp.b[0-9][0-9]"
-    ];
+    ] ++ map (n: "${dspDir}/adsp.b${lib.fixedWidthNumber 2 n}") (lib.remove 11 (lib.range 0 35));
   };
 
   meta.sourceProvenance = [ lib.sourceTypes.binaryFirmware ];
