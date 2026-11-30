@@ -18,10 +18,10 @@ in
     "8b6545f79b5ff3e589436c0746fc3014739dc12c"
     "sha256-/yB8wIbh6cx2OZsgcf7CT30ZkI1bdDKNN+J1gJI/ucE="
   )
-  (fetchPatch "sm6225-follow-up"
-    "f5a976a8334c7563137352eaafe8d49a2a3b8c6a"
-    "sha256-GYuy9v2ARu/JgerbVPCtsfR6rjZj0SSmOld5JJ/Febo="
-  )
+  {
+    name = "sm6225-follow-up";
+    patch = ./sm6225-follow-up.patch;
+  }
   (fetchPatch "sm6225-charging-and-camera"
     "e127de2a6297931b1abce1fb5b13a415163c325e"
     "sha256-f/p57nKxexG4Gun5mlc37K+I/KB1wemq8QpAbdnN5Hc="

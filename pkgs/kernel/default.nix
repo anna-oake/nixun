@@ -1,10 +1,10 @@
 { pkgs, xun, tapas }:
 let
   inherit (pkgs) fetchurl;
-  version = "7.2.1";
+  version = "7.3.7";
   src = fetchurl {
     url = "mirror://kernel/linux/kernel/v7.x/linux-${version}.tar.xz";
-    hash = "sha256-QVgJjIoo6o++BoyFXTqmNB4D0GKCrdPLkEnzok5FV7M=";
+    hash = "sha256-xMu5DBL5DVnkkyC5qwtee33gwV3Vbt5bwMgboWsw5Z0=";
   };
   socPatches = pkgs.callPackage ./sm6225-patches.nix { };
   boardPatches = map (name: {
@@ -48,10 +48,6 @@ pkgs.buildLinux {
     {
       name = "xun-board-integration";
       patch = ./board-integration.patch;
-    }
-    {
-      name = "iris-session-list";
-      patch = ./iris-session-list.patch;
     }
     {
       name = "iris-sm6225";

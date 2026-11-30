@@ -644,21 +644,22 @@ Limit actual SM6225 firmware sessions to two, the tested safe concurrency.
  	{
  		.compatible = "qcom,qcs8300-iris",
  		.data = &qcs8300_data,
+diff --git a/drivers/media/platform/qcom/iris/iris_resources.c b/drivers/media/platform/qcom/iris/iris_resources.c
 --- a/drivers/media/platform/qcom/iris/iris_resources.c
 +++ b/drivers/media/platform/qcom/iris/iris_resources.c
-@@ -61,7 +61,12 @@
+@@ -61,6 +61,12 @@
  
  int iris_opp_set_rate(struct device *dev, unsigned long freq)
  {
 +	struct iris_core *core = dev_get_drvdata(dev);
- 	struct dev_pm_opp *opp __free(put_opp);
 +
 +	/* The AR50LT controller switches its clock rate while powering on. */
 +	if (core && core->iris_platform_data == &sm6225_data)
 +		return 0;
++
+ 	struct dev_pm_opp *opp __free(put_opp) =
+ 		devfreq_recommended_opp(dev, &freq, 0);
  
- 	opp = devfreq_recommended_opp(dev, &freq, 0);
- 	if (IS_ERR(opp))
 --- a/drivers/media/platform/qcom/iris/iris_vb2.c
 +++ b/drivers/media/platform/qcom/iris/iris_vb2.c
 @@ -131,15 +131,28 @@
@@ -691,6 +692,7 @@ Limit actual SM6225 firmware sessions to two, the tested safe concurrency.
  		ret = iris_inst_change_state(inst, IRIS_INST_INIT);
  		if (ret)
  			goto unlock;
+diff --git a/drivers/media/platform/qcom/iris/iris_vidc.c b/drivers/media/platform/qcom/iris/iris_vidc.c
 --- a/drivers/media/platform/qcom/iris/iris_vidc.c
 +++ b/drivers/media/platform/qcom/iris/iris_vidc.c
 @@ -3,6 +3,7 @@
@@ -701,7 +703,7 @@ Limit actual SM6225 firmware sessions to two, the tested safe concurrency.
  #include <linux/pm_runtime.h>
  #include <media/v4l2-event.h>
  #include <media/v4l2-ioctl.h>
-@@ -154,11 +155,19 @@
+@@ -172,11 +173,19 @@
  		return ret;
  	}
  
@@ -724,7 +726,7 @@ Limit actual SM6225 firmware sessions to two, the tested safe concurrency.
  
  	inst->core = core;
  	inst->domain = session_type;
-@@ -218,6 +227,9 @@
+@@ -242,6 +251,9 @@
  	mutex_destroy(&inst->ctx_q_lock);
  	mutex_destroy(&inst->lock);
  	kfree(inst);
@@ -734,7 +736,7 @@ Limit actual SM6225 firmware sessions to two, the tested safe concurrency.
  
  	return ret;
  }
-@@ -284,25 +296,42 @@
+@@ -308,21 +320,35 @@
  int iris_close(struct file *filp)
  {
  	struct iris_inst *inst = iris_get_inst(filp);
@@ -743,12 +745,9 @@ Limit actual SM6225 firmware sessions to two, the tested safe concurrency.
 -	v4l2_m2m_ctx_release(inst->m2m_ctx);
 -	v4l2_m2m_release(inst->m2m_dev);
 +	struct iris_core *core = inst->core;
++	bool sm6225 = core->iris_platform_data == &sm6225_data;
 +
-+	/*
-+	 * Stop streaming while firmware responses can still access the queues.
-+	 * Keep the mem2mem context alive until after the session is unpublished
-+	 * and any IRQ handler that already looked it up has returned.
-+	 */
++	/* Stop streaming before releasing queues that the firmware can access. */
 +	v4l2_m2m_streamoff(filp, inst->m2m_ctx, V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE);
 +	v4l2_m2m_streamoff(filp, inst->m2m_ctx, V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE);
 +
@@ -769,16 +768,12 @@ Limit actual SM6225 firmware sessions to two, the tested safe concurrency.
 +	v4l2_ctrl_handler_free(&inst->ctrl_handler);
 +	v4l2_m2m_ctx_release(inst->m2m_ctx);
 +	v4l2_m2m_release(inst->m2m_dev);
- 	mutex_destroy(&inst->ctx_q_lock);
- 	mutex_destroy(&inst->lock);
- 	kfree(inst->fmt_src);
- 	kfree(inst->fmt_dst);
-+	if (core->iris_platform_data == &sm6225_data &&
-+	    inst->once_per_session_set)
-+		atomic_dec(&core->active_codec_sessions);
- 	kfree(inst);
 +
-+	if (core->iris_platform_data == &sm6225_data)
++	if (sm6225 && inst->once_per_session_set)
++		atomic_dec(&core->active_codec_sessions);
+ 	iris_inst_put(inst);
++
++	if (sm6225)
 +		pm_runtime_put_autosuspend(core->dev);
  
  	return 0;

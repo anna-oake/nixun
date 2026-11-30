@@ -1,10 +1,14 @@
+diff --git a/arch/arm64/boot/dts/qcom/Makefile b/arch/arm64/boot/dts/qcom/Makefile
 --- a/arch/arm64/boot/dts/qcom/Makefile
 +++ b/arch/arm64/boot/dts/qcom/Makefile
-@@ -458,3 +458,4 @@
- dtb-$(CONFIG_ARCH_QCOM)	+= x1p42100-lenovo-thinkbook-16.dtb x1p42100-lenovo-thinkbook-16-el2.dtb
- x1p64100-microsoft-denali-el2-dtbs	:= x1p64100-microsoft-denali.dtb x1-el2.dtbo
- dtb-$(CONFIG_ARCH_QCOM)	+= x1p64100-microsoft-denali.dtb x1p64100-microsoft-denali-el2.dtb
-+dtb-$(CONFIG_ARCH_QCOM) += sm6225-xiaomi-xun.dtb
+@@ -348,6 +348,7 @@
+ dtb-$(CONFIG_ARCH_QCOM)	+= sm6125-xiaomi-laurel-sprout.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sm6125-xiaomi-willow.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sm6225-xiaomi-spes-sm5602.dtb sm6225-xiaomi-spesn.dtb
++dtb-$(CONFIG_ARCH_QCOM)	+= sm6225-xiaomi-xun.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sm6350-sony-xperia-lena-pdx213.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sm6375-sony-xperia-murray-pdx225.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sm7125-xiaomi-curtana.dtb
 --- a/arch/arm64/boot/dts/qcom/sm6225.dtsi
 +++ b/arch/arm64/boot/dts/qcom/sm6225.dtsi
 @@ -3319,3 +3319,3 @@ cci: cci@5c1b000 {
