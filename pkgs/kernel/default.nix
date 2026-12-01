@@ -32,6 +32,7 @@ let
     ./patches/iris-sm6225.patch
     ./patches/platform.patch
     ./patches/poweroff.patch
+    ./patches/sc2150.patch
     ./patches/wcn3990-beacon-hints.patch
     ./patches/wcn3990-bluetooth.patch
   ];

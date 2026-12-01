@@ -1,0 +1,85 @@
+Subject: usb: tcpci: support Southchip SC2150 sink negotiation
+
+Enable cable detection, acknowledge latched faults and send complete PD
+packets with the CRC included in the hardware byte count. The chip adds
+the CRC itself. Other TCPCI controllers retain their existing framing.
+
+--- a/drivers/usb/typec/tcpm/tcpci.c
++++ b/drivers/usb/typec/tcpm/tcpci.c
+@@ -13,6 +13,7 @@
+ #include <linux/i2c.h>
+ #include <linux/interrupt.h>
+ #include <linux/property.h>
++#include <linux/of.h>
+ #include <linux/regmap.h>
+ #include <linux/usb/pd.h>
+ #include <linux/usb/tcpci.h>
+@@ -569,6 +570,22 @@
+ 	return 0;
+ }
+ 
++/* SC2150 uses the vendor idle control to enable CC detection. */
++#define SC2150_IDLE_CTRL	0x9b
++#define SC2150_IDLE_NORMAL	0x20
++
++static int sc2150_init(struct tcpci *tcpci, struct tcpci_data *data)
++{
++	int ret;
++
++	ret = regmap_write(data->regmap, SC2150_IDLE_CTRL, SC2150_IDLE_NORMAL);
++	if (ret)
++		return ret;
++
++	/* Clear latched subfaults before clearing the top-level alert. */
++	return regmap_write(data->regmap, TCPC_FAULT_STATUS, 0xff);
++}
++
+ static int tcpci_pd_transmit(struct tcpc_dev *tcpc, enum tcpm_transmit_type type,
+ 			     const struct pd_message *msg, unsigned int negotiated_rev)
+ {
+@@ -588,7 +605,8 @@
+ 		u8 pos = 0;
+ 
+ 		/* Payload + header + TCPC_TX_BYTE_CNT */
+-		buf[pos++] = cnt + 2;
++		/* SC2150 counts the four hardware-generated CRC bytes. */
++		buf[pos++] = cnt + 2 + (tcpci->data->init == sc2150_init ? 4 : 0);
+ 
+ 		if (msg)
+ 			memcpy(&buf[pos], &msg->header, sizeof(msg->header));
+@@ -730,6 +748,12 @@
+ 	 * Clear alert status for everything except RX_STATUS, which shouldn't
+ 	 * be cleared until we have successfully retrieved message.
+ 	 */
++	if ((status & TCPC_ALERT_FAULT) && tcpci->data->init == sc2150_init) {
++		unsigned int fault;
++
++		if (!regmap_read(tcpci->regmap, TCPC_FAULT_STATUS, &fault) && fault)
++			regmap_write(tcpci->regmap, TCPC_FAULT_STATUS, fault);
++	}
+ 	if (status & ~TCPC_ALERT_RX_STATUS)
+ 		tcpci_write16(tcpci, TCPC_ALERT,
+ 			      status & ~TCPC_ALERT_RX_STATUS);
+@@ -917,6 +941,8 @@
+ {
+ 	struct tcpci_chip *chip;
+ 	struct gpio_desc *orient_gpio = NULL;
++	struct regmap_config regcfg = tcpci_regmap_config;
++	bool sc2150 = of_device_is_compatible(client->dev.of_node, "southchip,sc2150");
+ 	int err;
+ 	u16 val = 0;
+ 
+@@ -928,7 +954,12 @@
+ 	if (!chip)
+ 		return -ENOMEM;
+ 
+-	chip->data.regmap = devm_regmap_init_i2c(client, &tcpci_regmap_config);
++	if (sc2150) {
++		regcfg.max_register = SC2150_IDLE_CTRL;
++		chip->data.TX_BUF_BYTE_x_hidden = 1;
++		chip->data.init = sc2150_init;
++	}
++	chip->data.regmap = devm_regmap_init_i2c(client, &regcfg);
+ 	if (IS_ERR(chip->data.regmap))
+ 		return PTR_ERR(chip->data.regmap);
+ 
