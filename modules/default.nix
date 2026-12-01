@@ -18,20 +18,6 @@ in
   options.hardware.redmi-pad-se = {
     enable = lib.mkEnableOption "hardware support for the 11-inch Redmi Pad SE (xun)";
     useFirmwareFramebuffer = lib.mkEnableOption "the firmware framebuffer in place of native display modesetting";
-    panelVariant = lib.mkOption {
-      type = lib.types.nullOr (lib.types.enum [
-        "m84-35-03-0b"
-        "m84-36-02-0a"
-        "m84-42-03-0c"
-      ]);
-      default = "m84-36-02-0a";
-      description = "Panel variant to use. Set to null to use the board device tree's panel.";
-    };
-    touchscreenVariant = lib.mkOption {
-      type = lib.types.enum [ "focaltech-ft8203" "novatek-nt36532" ];
-      default = "focaltech-ft8203";
-      description = "Touchscreen controller fitted to the tablet.";
-    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -39,9 +25,7 @@ in
 
     boot = {
       kernelPackages = pkgs.linuxPackagesFor kernel;
-      extraModulePackages = lib.optional (cfg.touchscreenVariant == "novatek-nt36532") (
-        config.boot.kernelPackages.callPackage ../pkgs/nt36532 { }
-      );
+      extraModulePackages = [ (config.boot.kernelPackages.callPackage ../pkgs/nt36532 { }) ];
       kernelParams = [
         "console=tty0"
         "consoleblank=0"

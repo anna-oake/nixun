@@ -30,15 +30,7 @@ The module configures the board kernel, per-generation device tree, early firmwa
 
 The GC08A3 rear camera and GC05A2 front camera are available through V4L2 and libcamera. `iio-sensor-proxy` exposes the accelerometer and estimates ambient light using brief front-camera samples while a client claims the light sensor. The estimate depends on what the camera sees and sampling pauses while another application holds the camera.
 
-Touch defaults to the FocalTech FT8203 controller. Set
-`hardware.redmi-pad-se.touchscreenVariant = "novatek-nt36532";` on tablets
-with a Novatek NT36532. Select the display panel and touch controller independently.
-
-Nixun enables native display modesetting by default. Set
-`hardware.redmi-pad-se.panelVariant` to select the installed panel if it
-differs from the M84 36 02 0A default. The option accepts
-`m84-35-03-0b`, `m84-36-02-0a`, `m84-42-03-0c`, and `null` (use the
-panel selected by the board device tree). Set
+Nixun uses the Novatek NT36532 touchscreen and native modesetting on the M84 36 02 0A panel. Set
 `hardware.redmi-pad-se.useFirmwareFramebuffer = true` for a recovery console
 if native modesetting gives corrupt or blank output. This mode keeps the
 firmware display setup and rotates the text console 180°.
@@ -62,7 +54,7 @@ manifest.
 [Official Xiaomi archive](https://cdnorg.d.miui.com/OS2.0.207.0.VMUEUXM/xun_eea_global-ota_full-OS2.0.207.0.VMUEUXM-user-15.0-6b1513122d.zip)
 
 The package includes the modem and ADSP images, Wi-Fi board data,
-Bluetooth firmware, FT8203 and NT36532 touch firmware, and the stock Adreno
+Bluetooth firmware, NT36532 touch firmware, and the stock Adreno
 firmware. The WCN3990 Wi-Fi driver also uses `board-2.bin` and `firmware-5.bin`
 from Linux firmware. The package fetches just those files and their notices.
 The module adds the AudioReach topology and the wireless regulatory database.

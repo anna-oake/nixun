@@ -40,7 +40,6 @@ in
           dtsText = ''
             /dts-v1/;
             /plugin/;
-            #include <dt-bindings/interrupt-controller/irq.h>
 
             / { compatible = "xiaomi,xun"; };
 
@@ -50,18 +49,6 @@ in
               &dispcc { status = "disabled"; };
             '' else ''
               &framebuffer0 { status = "disabled"; };
-            ''}
-
-            ${lib.optionalString (cfg.panelVariant != null) ''
-              &panel { compatible = "xiaomi,${cfg.panelVariant}"; };
-            ''}
-
-            ${lib.optionalString (cfg.touchscreenVariant == "novatek-nt36532") ''
-              &touchscreen {
-                compatible = "novatek,nt36532-xun";
-                firmware-name = "novatek/nt36532-xun.bin";
-                interrupts = <80 IRQ_TYPE_EDGE_RISING>;
-              };
             ''}
 
             &wifi {

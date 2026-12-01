@@ -1,4 +1,4 @@
-Subject: [PATCH] Register the Xun DTB, panel, touchscreen, fuel gauge and amplifier
+Subject: [PATCH] Register the Xun DTB, panel, fuel gauge and amplifier
 
 --- a/arch/arm64/boot/dts/qcom/Makefile
 +++ b/arch/arm64/boot/dts/qcom/Makefile
@@ -12,18 +12,10 @@ Subject: [PATCH] Register the Xun DTB, panel, touchscreen, fuel gauge and amplif
  dtb-$(CONFIG_ARCH_QCOM)	+= sm7125-xiaomi-curtana.dtb
 --- a/drivers/gpu/drm/panel/Kconfig
 +++ b/drivers/gpu/drm/panel/Kconfig
-@@ -1467,4 +1467,29 @@
+@@ -1467,4 +1467,13 @@
  	  Say Y here if you want to enable support for the Xinpeng
  	  XPP055C272 controller for 720x1280 LCD panels with MIPI/RGB/SPI
  	  system interfaces.
-+
-+config DRM_PANEL_XIAOMI_M84_35_03_0B
-+	tristate "Xiaomi M84 35 03 0b (1200x1920) panel"
-+	depends on DRM && DRM_MIPI_DSI
-+	depends on BACKLIGHT_CLASS_DEVICE
-+	help
-+	  Say Y here if you want to enable support for the Xiaomi M84 35 03 0b
-+	  panel found in the Redmi Pad SE (xun).
 +
 +config DRM_PANEL_XIAOMI_M84_36_02_0A
 +	tristate "Xiaomi M84 36 02 0a (1200x1920) panel"
@@ -33,24 +25,14 @@ Subject: [PATCH] Register the Xun DTB, panel, touchscreen, fuel gauge and amplif
 +	  Say Y here if you want to enable support for the Xiaomi M84 36 02 0a
 +	  panel found in the Redmi Pad SE (xun).
 +
-+config DRM_PANEL_XIAOMI_M84_42_03_0C
-+	tristate "Xiaomi M84 42 03 0c (1200x1920) panel"
-+	depends on DRM && DRM_MIPI_DSI
-+	depends on BACKLIGHT_CLASS_DEVICE
-+	help
-+	  Say Y here if you want to enable support for the Xiaomi M84 42 03 0c
-+	  panel found in the Redmi Pad SE (xun).
-+
  endmenu
 --- a/drivers/gpu/drm/panel/Makefile
 +++ b/drivers/gpu/drm/panel/Makefile
-@@ -141,3 +141,6 @@
+@@ -141,3 +141,4 @@
  obj-$(CONFIG_DRM_PANEL_VISIONOX_R66451) += panel-visionox-r66451.o
  obj-$(CONFIG_DRM_PANEL_WIDECHIPS_WS2401) += panel-widechips-ws2401.o
  obj-$(CONFIG_DRM_PANEL_XINPENG_XPP055C272) += panel-xinpeng-xpp055c272.o
-+obj-$(CONFIG_DRM_PANEL_XIAOMI_M84_35_03_0B) += panel-xiaomi-m84-35-03-0b.o
 +obj-$(CONFIG_DRM_PANEL_XIAOMI_M84_36_02_0A) += panel-xiaomi-m84-36-02-0a.o
-+obj-$(CONFIG_DRM_PANEL_XIAOMI_M84_42_03_0C) += panel-xiaomi-m84-42-03-0c.o
 --- a/drivers/power/supply/Kconfig
 +++ b/drivers/power/supply/Kconfig
 @@ -1203,4 +1203,11 @@
@@ -95,24 +77,3 @@ Subject: [PATCH] Register the Xun DTB, panel, touchscreen, fuel gauge and amplif
  obj-$(CONFIG_SND_SOC_SIMPLE_MUX)	+= snd-soc-simple-mux.o
 +snd-soc-fs1815-objs := fs1815.o
 +obj-$(CONFIG_SND_SOC_FS1815) += snd-soc-fs1815.o
---- a/drivers/input/touchscreen/Kconfig
-+++ b/drivers/input/touchscreen/Kconfig
-@@ -1414,4 +1414,11 @@
- 	  To compile this driver as a module, choose M here: the
- 	  module will be called himax_hx83112b.
- 
-+config TOUCHSCREEN_FT8203
-+	tristate "FocalTech FT8203 SPI touchscreen"
-+	depends on SPI
-+	help
-+	  Say Y here if you want to enable support for the FocalTech FT8203
-+	  touchscreen controller connected over SPI (Redmi Pad SE).
-+
- endif
---- a/drivers/input/touchscreen/Makefile
-+++ b/drivers/input/touchscreen/Makefile
-@@ -119,3 +119,4 @@
- obj-$(CONFIG_TOUCHSCREEN_IQS7211)	+= iqs7211.o
- obj-$(CONFIG_TOUCHSCREEN_ZINITIX)	+= zinitix.o
- obj-$(CONFIG_TOUCHSCREEN_HIMAX_HX83112B)	+= himax_hx83112b.o
-+obj-$(CONFIG_TOUCHSCREEN_FT8203)	+= ft8203-spi.o

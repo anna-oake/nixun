@@ -18,10 +18,7 @@ runCommand "xun-board-files.patch" { } ''
   {
     add_file .config arch/arm64/configs/xun_defconfig
     add_file ${xun}/build/kernel-dts/sm6225-xiaomi-xun.dts arch/arm64/boot/dts/qcom/sm6225-xiaomi-xun.dts
-    for panel in ${xun}/build/kernel-panel/panel-xiaomi-m84-*.c; do
-      add_file "$panel" "drivers/gpu/drm/panel/$(basename "$panel")"
-    done
-    add_file ${xun}/build/kernel-touch/ft8203-spi.c drivers/input/touchscreen/ft8203-spi.c
+    add_file ${xun}/build/kernel-panel/panel-xiaomi-m84-36-02-0a.c drivers/gpu/drm/panel/panel-xiaomi-m84-36-02-0a.c
     add_file ${xun}/build/kernel-battery/sh366101.c drivers/power/supply/sh366101.c
     add_file ${xun}/build/kernel-audio/fs1815.c sound/soc/codecs/fs1815.c
   } > "$out"
