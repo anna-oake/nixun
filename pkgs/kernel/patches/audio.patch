@@ -1,5 +1,4 @@
-From: SCOS100 <hsc100zz@gmail.com>
-Subject: [PATCH] Retain SM6225 SoundWire and LPASS setup
+Subject: ASoC: support SM6225 audio and WCD937x capture runtime PM
 
 --- a/drivers/soundwire/qcom.c
 +++ b/drivers/soundwire/qcom.c
@@ -44,20 +43,20 @@ Subject: [PATCH] Retain SM6225 SoundWire and LPASS setup
  #include <linux/platform_device.h>
  #include <linux/pm_clock.h>
  #include <linux/pm_runtime.h>
-@@ -3919,6 +3920,13 @@
+@@ -3918,6 +3919,13 @@
+ 	ret = rx_macro_register_mclk_output(rx);
  	if (ret)
  		goto err_rpm_put;
- 
++
 +	/* Keep the SM6225 audio fabric powered while the driver is bound. */
 +	if (of_machine_is_compatible("qcom,sm6225")) {
 +		ret = devm_pm_runtime_get_noresume(dev);
 +		if (ret)
 +			goto err_rpm_put;
 +	}
-+
+ 
  	ret = pm_runtime_put_autosuspend(dev);
  	if (ret < 0)
- 		dev_warn(dev, "runtime PM put failed after probe: %d\n", ret);
 --- a/sound/soc/codecs/lpass-tx-macro.c
 +++ b/sound/soc/codecs/lpass-tx-macro.c
 @@ -5,6 +5,7 @@
@@ -68,20 +67,20 @@ Subject: [PATCH] Retain SM6225 SoundWire and LPASS setup
  #include <linux/platform_device.h>
  #include <linux/pm_clock.h>
  #include <linux/pm_runtime.h>
-@@ -2370,6 +2371,13 @@
+@@ -2369,6 +2370,13 @@
+ 	ret = tx_macro_register_mclk_output(tx);
  	if (ret)
  		goto err_rpm_put;
- 
++
 +	/* Keep the SM6225 audio fabric powered while the driver is bound. */
 +	if (of_machine_is_compatible("qcom,sm6225")) {
 +		ret = devm_pm_runtime_get_noresume(dev);
 +		if (ret)
 +			goto err_rpm_put;
 +	}
-+
+ 
  	ret = pm_runtime_put_autosuspend(dev);
  	if (ret < 0)
- 		dev_warn(dev, "runtime PM put failed after probe: %d\n", ret);
 --- a/sound/soc/codecs/lpass-va-macro.c
 +++ b/sound/soc/codecs/lpass-va-macro.c
 @@ -7,6 +7,7 @@
@@ -92,34 +91,66 @@ Subject: [PATCH] Retain SM6225 SoundWire and LPASS setup
  #include <linux/of_clk.h>
  #include <linux/of_platform.h>
  #include <linux/platform_device.h>
-@@ -1508,6 +1509,10 @@
+@@ -1507,6 +1508,10 @@
+ 		switch (min) {
  		case 0:
  			version = LPASS_CODEC_VERSION_2_0;
- 			break;
++			break;
 +		case 1:
 +		case 2:
 +			version = LPASS_CODEC_VERSION_2_1;
-+			break;
+ 			break;
  		case 5:
  			version = LPASS_CODEC_VERSION_2_5;
- 			break;
-@@ -1693,6 +1698,13 @@
+@@ -1691,6 +1696,13 @@
+ 	if (IS_ERR(va->fsgen)) {
+ 		ret = PTR_ERR(va->fsgen);
  		goto err_rpm_put;
- 	}
- 
++	}
++
 +	/* Keep the SM6225 audio fabric powered while the driver is bound. */
 +	if (of_machine_is_compatible("qcom,sm6225")) {
 +		ret = devm_pm_runtime_get_noresume(dev);
 +		if (ret)
 +			goto err_rpm_put;
-+	}
-+
+ 	}
+ 
  	rpm_ret = pm_runtime_put_autosuspend(dev);
- 	if (rpm_ret < 0)
- 		dev_warn(dev, "runtime PM put failed after probe: %d\n", rpm_ret);
 --- a/sound/soc/codecs/wcd937x.c
 +++ b/sound/soc/codecs/wcd937x.c
-@@ -2966,6 +2966,8 @@
+@@ -2716,8 +2716,31 @@
+ 
+ 	return 0;
+ }
++
++static int wcd937x_codec_startup(struct snd_pcm_substream *substream,
++				struct snd_soc_dai *dai)
++{
++	struct wcd937x_priv *wcd937x = snd_soc_component_get_drvdata(dai->component);
+ 
++	if (substream->stream == SNDRV_PCM_STREAM_CAPTURE)
++		/* The RX SoundWire slave must be awake for the ADC to deliver data. */
++		return pm_runtime_resume_and_get(wcd937x->rxdev);
++
++	return 0;
++}
++
++static void wcd937x_codec_shutdown(struct snd_pcm_substream *substream,
++				  struct snd_soc_dai *dai)
++{
++	struct wcd937x_priv *wcd937x = snd_soc_component_get_drvdata(dai->component);
++
++	if (substream->stream == SNDRV_PCM_STREAM_CAPTURE)
++		pm_runtime_put_autosuspend(wcd937x->rxdev);
++}
++
+ static const struct snd_soc_dai_ops wcd937x_sdw_dai_ops = {
++	.startup = wcd937x_codec_startup,
++	.shutdown = wcd937x_codec_shutdown,
+ 	.hw_params = wcd937x_codec_hw_params,
+ 	.hw_free = wcd937x_codec_free,
+ 	.set_stream = wcd937x_codec_set_sdw_stream,
+@@ -2966,6 +2989,8 @@
  	pm_runtime_mark_last_busy(dev);
  	pm_runtime_set_active(dev);
  	pm_runtime_enable(dev);
@@ -128,7 +159,7 @@ Subject: [PATCH] Retain SM6225 SoundWire and LPASS setup
  	pm_runtime_idle(dev);
  
  	return 0;
-@@ -2976,6 +2978,8 @@
+@@ -2976,6 +3001,8 @@
  	struct device *dev = &pdev->dev;
  
  	component_master_del(&pdev->dev, &wcd937x_comp_ops);

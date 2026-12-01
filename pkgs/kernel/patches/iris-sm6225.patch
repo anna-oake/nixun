@@ -23,44 +23,6 @@ index b27899e..8c5cc34 100644
  
    power-domains:
      maxItems: 3
-diff --git a/arch/arm64/boot/dts/qcom/sm6225-xiaomi-xun.dts b/arch/arm64/boot/dts/qcom/sm6225-xiaomi-xun.dts
-index eecc35d..425f93d 100644
---- a/arch/arm64/boot/dts/qcom/sm6225-xiaomi-xun.dts
-+++ b/arch/arm64/boot/dts/qcom/sm6225-xiaomi-xun.dts
-@@ -114,7 +114,19 @@
- 	clock-frequency = <32764>;
- };
- 
-+/delete-node/ &pil_video_mem;
-+
-+/* The stock ADSP image ends at the start of the IPA carveouts. */
-+&pil_adsp_mem {
-+	reg = <0x0 0x53800000 0x0 0x2300000>;
-+};
-+
- &reserved_memory {
-+	xun_venus_mem: video@55b17000 {
-+		reg = <0x0 0x55b17000 0x0 0x700000>;
-+		no-map;
-+	};
-+
- 	ramoops@5d000000 {
- 		compatible = "ramoops";
- 		reg = <0x0 0x5d000000 0x0 0x200000>;
-@@ -125,6 +137,13 @@
- 	};
- };
- 
-+&venus {
-+	compatible = "qcom,sm6225-venus";
-+	memory-region = <&xun_venus_mem>;
-+	firmware-name = "qcom/sm6225/xiaomi/xun/venus.mbn";
-+	status = "okay";
-+};
-+
- /* The splash scanout depends on the dispcc PLL rates ABL programmed */
- &dispcc {
- 	status = "okay";
 diff --git a/drivers/media/platform/qcom/iris/iris_core.c b/drivers/media/platform/qcom/iris/iris_core.c
 index d558475..eab62b0 100644
 --- a/drivers/media/platform/qcom/iris/iris_core.c

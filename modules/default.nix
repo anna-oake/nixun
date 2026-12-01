@@ -1,8 +1,8 @@
 { config, lib, pkgs, ... }:
 let
   cfg = config.hardware.redmi-pad-se;
-  inherit (pkgs.callPackage ../pkgs/sources.nix { }) xun tapas audioreach ath10k;
-  kernel = import ../pkgs/kernel { inherit pkgs xun tapas; };
+  inherit (pkgs.callPackage ../pkgs/sources.nix { }) xun audioreach ath10k;
+  kernel = pkgs.callPackage ../pkgs/kernel { };
   topology = pkgs.callPackage ../pkgs/audioreach-firmware { inherit xun audioreach; };
   firmware = pkgs.callPackage ../pkgs/xun-firmware { inherit ath10k; };
   ucm = pkgs.callPackage ../pkgs/xun-ucm { inherit xun; };

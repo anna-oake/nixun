@@ -1,6 +1,12 @@
-{ pkgs, tapas, xun }:
+{
+  buildLinux,
+  callPackage,
+  fetchurl,
+  lib,
+  llvmPackages,
+  ...
+}@args:
 let
-  inherit (pkgs) buildLinux callPackage fetchurl lib llvmPackages;
   version = "7.4-rc5";
   src = fetchurl {
     name = "linux-${version}.tar.gz";
@@ -12,9 +18,27 @@ let
     name = lib.removeSuffix ".patch" (baseNameOf (toString patch));
     inherit patch;
   };
-  boardFiles = callPackage ./board-files.patch.nix { inherit src xun tapas; };
+  boardFiles = callPackage ./board { };
+  boardPatches = [
+    { name = "xun-board-files"; patch = boardFiles; }
+  ] ++ map namedPatch [
+    ./patches/audio.patch
+    ./patches/board-integration.patch
+    ./patches/camera.patch
+    ./patches/charger.patch
+    ./patches/clocks.patch
+    ./patches/display.patch
+    ./patches/fastrpc-suspend.patch
+    ./patches/iris-sm6225.patch
+    ./patches/platform.patch
+    ./patches/poweroff.patch
+    ./patches/wcn3990-beacon-hints.patch
+    ./patches/wcn3990-bluetooth.patch
+  ];
+
+  kernelArgs = removeAttrs args [ "buildLinux" "callPackage" "fetchurl" "lib" "llvmPackages" ];
 in
-buildLinux {
+buildLinux ({
   inherit (llvmPackages) stdenv;
   inherit src version;
   pname = "linux-xun";
@@ -23,31 +47,7 @@ buildLinux {
   enableCommonConfig = false;
   autoModules = false;
 
-  kernelPatches = map namedPatch [
-    ./sm6225/platform.patch
-    ./sm6225/clocks.patch
-    ./sm6225/display.patch
-    ./sm6225/audio.patch
-    ./sm6225/camera.patch
-    ./sm6225/charger.patch
-    ./trion-pll-legacy-mode.patch
-  ] ++ [
-    { name = "xun-board-files"; patch = boardFiles; }
-  ] ++ map namedPatch [
-    ./board-integration.patch
-    ./board-hardware.patch
-    ./panel-m84-36-backlight.patch
-    ./fastrpc-suspend.patch
-    ./fs1815-dapm.patch
-    ./wcd937x-capture-runtime-pm.patch
-    ./iris-sm6225.patch
-    ./wcn3990-beacon-hints.patch
-    ./cameras.patch
-    ./poweroff.patch
-    "${xun}/build/patches/bq2589x-id.patch"
-    ./sc2150-board.patch
-    ./bq2589x-tcpm.patch
-    ./wcn3990-bluetooth.patch
-  ];
   extraMeta.platforms = [ "aarch64-linux" ];
-}
+} // kernelArgs // {
+  kernelPatches = boardPatches ++ (kernelArgs.kernelPatches or [ ]);
+})

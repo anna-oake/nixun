@@ -3,7 +3,6 @@
 let
   cfg = config.hardware.redmi-pad-se;
   dt = config.hardware.deviceTree;
-  inherit (pkgs.callPackage ../pkgs/sources.nix { }) tapas;
   fallbackMacBytes = radio:
     let
       hash = builtins.hashString "sha256" "xun:${config.networking.hostName}:${radio}";
@@ -64,7 +63,6 @@ in
     };
 
     system.build.xunBootImage = pkgs.callPackage ../pkgs/boot-image {
-      inherit tapas;
       uboot = pkgs.callPackage ../pkgs/uboot { };
       deviceTree = "${dt.dtbSource}/${dt.name}";
     };

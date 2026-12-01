@@ -37,11 +37,11 @@ firmware display setup and rotates the text console 180°.
 
 ## Kernel sources
 
-The [kernel package](pkgs/kernel/default.nix) applies the board support to the upstream release tarball. The [SM6225 patches](pkgs/kernel/sm6225) carry the platform, clocks, display, camera, audio and charger changes used by Xun. Xun uses eMMC, the SH366101 fuel gauge, FS1815 amplifiers and AudioReach. The Iris decoder shares Linux’s AR50LT implementation with QCM2290 and supplies the SM6225 clock, power and firmware settings.
+The [kernel package](pkgs/kernel/default.nix) builds Linux 7.4-rc5. Edit the tablet’s [device tree, panel, amplifier, fuel gauge and configuration](pkgs/kernel/board) directly. These files include Nixun’s changes to the [pinned Xun board port](https://github.com/xushengfeng/redmi_pad_se_xun_linux/tree/f25fba528aa352b3706bba363c5b05444e03ebe8). The Novatek touchscreen is a [separate kernel module](pkgs/nt36532).
+
+The kernel starts from the checked-in [xun_defconfig](pkgs/kernel/board/xun_defconfig). The [board package](pkgs/kernel/board/default.nix) adds it and the board sources to the Linux tree. Changes to existing Linux subsystems live in [patches](pkgs/kernel/patches). Each upstream source file is modified by at most one patch.
 
 The platform changes derive from SCOS100’s [initial SoC support](https://gitlab.nura.eco/sm6225-mainline/kernels/linux-v.7.2.1/-/commit/650f459de5b9eb6f4f73728fd935d34677074965), [display catalog](https://gitlab.nura.eco/sm6225-mainline/kernels/linux-v.7.2.1/-/commit/8b6545f79b5ff3e589436c0746fc3014739dc12c), [driver integration](https://gitlab.nura.eco/sm6225-mainline/kernels/linux-v.7.2.1/-/commit/f5a976a8334c7563137352eaafe8d49a2a3b8c6a) and [camera and charger support](https://gitlab.nura.eco/sm6225-mainline/kernels/linux-v.7.2.1/-/commit/e127de2a6297931b1abce1fb5b13a415163c325e).
-
-The [generated board-files patch](pkgs/kernel/board-files.patch.nix) imports Xun’s DTS, panel, touch, battery and amplifier sources from the [board port](https://github.com/xushengfeng/redmi_pad_se_xun_linux/tree/f25fba528aa352b3706bba363c5b05444e03ebe8). It merges the pinned Tapas and Xun kernel configurations with NixOS settings. Both source revisions are recorded in [sources.nix](pkgs/sources.nix).
 
 ## Firmware
 
@@ -110,7 +110,7 @@ key before building if you want to use that link.
 
 ## Deploy and roll back
 
-Xiaomi's bootloader starts U-Boot through the Android v4 shim. U-Boot loads
+Xiaomi's bootloader starts U-Boot through the [Android v4 shim](pkgs/boot-image/shim), adapted from [pmos-tapas](https://github.com/Sype0/pmos-tapas/tree/5dee84cc5d7939a1042cf9daf2a21e67ab5c3579/shim). U-Boot loads
 `/boot/extlinux/extlinux.conf` from the internal `userdata` filesystem
 and shows the NixOS generation menu. The stock NixOS extlinux module
 manages the menu and stores the kernel, initrd, and DTB for each entry

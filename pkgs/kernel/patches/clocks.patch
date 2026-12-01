@@ -1,12 +1,16 @@
 From: SCOS100 <hsc100zz@gmail.com>
 Subject: [PATCH] Enable the SM6225 global, GPU and display clocks
 
+Includes the Trion FSM legacy-mode fix by kirill <sleeply4cat@gmail.com>
+with Claude Opus 5.5 <noreply@anthropic.com> (f1c8f5af9b4e).
+
 --- a/drivers/clk/qcom/Kconfig
 +++ b/drivers/clk/qcom/Kconfig
-@@ -1717,6 +1717,15 @@
+@@ -1716,6 +1716,15 @@
+ 	  Support for the global clock controller on SM6125 devices.
  	  Say Y if you want to use peripheral devices such as UART,
  	  SPI, I2C, USB, SD/UFS, PCIe etc.
- 
++
 +config SM_GCC_6225
 +	tristate "SM6225 Global Clock Controller"
 +	depends on ARM64 || COMPILE_TEST
@@ -15,26 +19,25 @@ Subject: [PATCH] Enable the SM6225 global, GPU and display clocks
 +	  Support for the global clock controller on SM6225 devices.
 +	  Say Y if you want to use peripheral devices such as UART, SPI,
 +	  I2C, USB, UFS, SDDC, PCIe, etc.
-+
+ 
  config SM_GCC_6350
  	tristate "SM6350 Global Clock Controller"
- 	depends on ARM64 || COMPILE_TEST
-@@ -1855,6 +1864,15 @@
- 	default m if ARCH_QCOM
- 	help
- 	  Support for the graphics clock controller on SM6125 devices.
-+	  Say Y if you want to support graphics controller devices and
-+	  functionality such as 3D graphics.
-+
+@@ -1858,6 +1867,15 @@
+ 	  Say Y if you want to support graphics controller devices and
+ 	  functionality such as 3D graphics.
+ 
 +config SM_GPUCC_6225
 +	tristate "SM6225 Graphics Clock Controller"
 +	select SM_GCC_6225
 +	depends on ARM64 || COMPILE_TEST
 +	help
 +	  Support for the graphics clock controller on SM6225 devices.
- 	  Say Y if you want to support graphics controller devices and
- 	  functionality such as 3D graphics.
- 
++	  Say Y if you want to support graphics controller devices and
++	  functionality such as 3D graphics.
++
+ config SM_GPUCC_6375
+ 	tristate "SM6375 Graphics Clock Controller"
+ 	select SM_GCC_6375
 --- a/drivers/clk/qcom/Makefile
 +++ b/drivers/clk/qcom/Makefile
 @@ -189,6 +189,7 @@
@@ -55,7 +58,18 @@ Subject: [PATCH] Enable the SM6225 global, GPU and display clocks
  obj-$(CONFIG_SM_GPUCC_8150) += gpucc-sm8150.o
 --- a/drivers/clk/qcom/clk-alpha-pll.c
 +++ b/drivers/clk/qcom/clk-alpha-pll.c
-@@ -2271,7 +2271,26 @@
+@@ -1748,6 +1748,10 @@
+ 
+ 	regmap_update_bits(regmap, PLL_MODE(pll), PLL_UPDATE_BYPASS,
+ 			   PLL_UPDATE_BYPASS);
++
++	if (pll->flags & SUPPORTS_FSM_LEGACY_MODE)
++		regmap_update_bits(regmap, PLL_MODE(pll), PLL_FSM_LEGACY_MODE,
++				   PLL_FSM_LEGACY_MODE);
+ 
+ 	/* Disable PLL output */
+ 	regmap_update_bits(regmap, PLL_MODE(pll),  PLL_OUTCTRL, 0);
+@@ -2271,7 +2275,26 @@
  	quotient = rate;
  	remainder = do_div(quotient, prate);
  
@@ -83,7 +97,7 @@ Subject: [PATCH] Enable the SM6225 global, GPU and display clocks
  }
  
  static int clk_zonda_pll_set_rate(struct clk_hw *hw, unsigned long rate,
-@@ -2291,13 +2310,16 @@
+@@ -2291,7 +2314,7 @@
  		return ret;
  
  	if (a & PLL_ALPHA_MSB)
@@ -92,16 +106,17 @@ Subject: [PATCH] Enable the SM6225 global, GPU and display clocks
  
  	regmap_write(pll->clkr.regmap, PLL_ALPHA_VAL(pll), a);
  	regmap_write(pll->clkr.regmap, PLL_L_VAL(pll), l);
- 
+@@ -2299,6 +2322,9 @@
  	if (!clk_hw_is_enabled(hw))
  		return 0;
-+
+ 
 +	if (pll->flags & SUPPORTS_DYNAMIC_UPDATE)
 +		return __clk_alpha_pll_update_latch(pll);
- 
++
  	/* Wait before polling for the frequency latch */
  	udelay(5);
-@@ -2322,7 +2344,7 @@
+ 
+@@ -2322,7 +2348,7 @@
  	.enable = clk_zonda_pll_enable,
  	.disable = clk_zonda_pll_disable,
  	.is_enabled = clk_trion_pll_is_enabled,
@@ -144,18 +159,18 @@ Subject: [PATCH] Enable the SM6225 global, GPU and display clocks
  	{ .compatible = "qcom,sm6375-dispcc" },
  	{ }
  };
-@@ -582,6 +586,11 @@
- 		return PTR_ERR(regmap);
+@@ -583,6 +587,11 @@
  
  	clk_lucid_pll_configure(&disp_cc_pll0, regmap, &disp_cc_pll0_config);
-+
+ 
 +	if (of_device_is_compatible(pdev->dev.of_node, "qcom,sm6225-dispcc")) {
 +		regmap_update_bits(regmap, 0x5004, BIT(0), BIT(0));
 +		regmap_update_bits(regmap, 0x5008, BIT(0), BIT(0));
 +	}
- 
++
  	return qcom_cc_really_probe(&pdev->dev, &disp_cc_sm6375_desc, regmap);
  }
+ 
 --- /dev/null
 +++ b/drivers/clk/qcom/gcc-sm6225.c
 @@ -0,0 +1,3480 @@

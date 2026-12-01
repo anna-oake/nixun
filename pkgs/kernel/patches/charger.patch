@@ -1,5 +1,4 @@
-From: SCOS100 <hsc100zz@gmail.com>
-Subject: [PATCH] Report the charger type on the BQ25890 family
+Subject: power: supply: bq25890: support the Xun charger and TCPM input limit
 
 --- a/Documentation/devicetree/bindings/power/supply/bq25890.yaml
 +++ b/Documentation/devicetree/bindings/power/supply/bq25890.yaml
@@ -26,18 +25,21 @@ Subject: [PATCH] Report the charger type on the BQ25890 family
  };
  
  struct bq25890_device {
-@@ -125,6 +126,7 @@
+@@ -125,6 +126,8 @@
  	bool skip_reset;
  	bool read_back_init_data;
  	bool force_hiz;
 +	bool enable_auto_dpdm;
++	struct power_supply *tcpm_supply;
  	u32 pump_express_vbus_max;
  	u32 iinlim_percentage;
  	enum bq25890_chip_version chip_version;
-@@ -485,6 +487,49 @@
+@@ -483,6 +486,49 @@
+ 	if (do_adc_conv)
+ 		regmap_field_read_poll_timeout(bq->rmap_fields[F_CONV_START],
  			ret, !ret, 25000, 1000000);
- }
- 
++}
++
 +/* VBUS_STAT (REG0B[7:5]) values, TI BQ25890 family. Same encoding as
 + * the downstream bq2589x driver decodes. */
 +enum bq25890_vbus_type {
@@ -79,12 +81,10 @@ Subject: [PATCH] Report the charger type on the BQ25890 family
 +	default:
 +		return POWER_SUPPLY_USB_TYPE_UNKNOWN;
 +	}
-+}
-+
+ }
+ 
  static int bq25890_power_supply_get_property(struct power_supply *psy,
- 					     enum power_supply_property psp,
- 					     union power_supply_propval *val)
-@@ -673,6 +718,10 @@
+@@ -673,6 +719,10 @@
  
  		/* convert TS percentage into rough temperature */
  		val->intval = bq25890_find_val(ret, TBL_TSPCT);
@@ -95,7 +95,65 @@ Subject: [PATCH] Report the charger type on the BQ25890 family
  		break;
  
  	default:
-@@ -794,7 +843,8 @@
+@@ -740,6 +790,41 @@
+ 	return bq25890_find_idx(iinlim_ua, TBL_IINLIM);
+ }
+ 
++static int bq25890_apply_port_limit(struct bq25890_device *bq,
++				    const struct bq25890_state *state)
++{
++	union power_supply_propval type, limit;
++	int ret;
++
++	if (!bq->tcpm_supply || !state->online)
++		return 0;
++
++	ret = power_supply_get_property(bq->tcpm_supply, POWER_SUPPLY_PROP_USB_TYPE, &type);
++	if (ret)
++		return ret;
++	ret = power_supply_get_property(bq->tcpm_supply, POWER_SUPPLY_PROP_CURRENT_MAX, &limit);
++	if (ret)
++		return ret;
++
++	/* With default Type-C current, use the charger's BC1.2 detection. */
++	if (type.intval == POWER_SUPPLY_USB_TYPE_C && limit.intval <= 500000) {
++		switch (state->vbus_type) {
++		case BQ25890_VBUS_DCP:
++			limit.intval = 2000000;
++			break;
++		case BQ25890_VBUS_CDP:
++			limit.intval = 1500000;
++			break;
++		default:
++			limit.intval = 500000;
++		}
++	}
++
++	return bq25890_field_write(bq, F_IINLIM,
++				   bq25890_find_idx(clamp(limit.intval, 100000, 2000000),
++						    TBL_IINLIM));
++}
++
+ /* On the BQ25892 try to get charger-type info from our supplier */
+ static void bq25890_charger_external_power_changed(struct power_supply *psy)
+ {
+@@ -747,6 +832,15 @@
+ 	union power_supply_propval val;
+ 	int input_current_limit, ret;
+ 
++	if (bq->tcpm_supply) {
++		mutex_lock(&bq->lock);
++		ret = bq25890_apply_port_limit(bq, &bq->state);
++		mutex_unlock(&bq->lock);
++		if (ret)
++			dev_warn_ratelimited(bq->dev, "setting port current limit: %d\n", ret);
++		return;
++	}
++
+ 	if (bq->chip_version != BQ25892)
+ 		return;
+ 
+@@ -794,7 +888,8 @@
  		{F_BOOST_FAULT, &state->boost_fault},
  		{F_BAT_FAULT,	&state->bat_fault},
  		{F_CHG_FAULT,	&state->chrg_fault},
@@ -105,10 +163,35 @@ Subject: [PATCH] Report the charger type on the BQ25890 family
  	};
  
  	for (i = 0; i < ARRAY_SIZE(state_fields); i++) {
-@@ -965,6 +1015,17 @@
- 		return ret;
+@@ -848,6 +943,12 @@
+ 			goto error;
  	}
  
++	if (new_state.online != bq->state.online || new_state.vbus_type != bq->state.vbus_type) {
++		ret = bq25890_apply_port_limit(bq, &new_state);
++		if (ret)
++			goto error;
++	}
++
+ 	bq->state = new_state;
+ 	power_supply_changed(bq->charger);
+ 
+@@ -963,6 +1064,27 @@
+ 	if (ret < 0) {
+ 		dev_dbg(bq->dev, "Disabling watchdog failed %d\n", ret);
+ 		return ret;
++	}
++
++	if (bq->tcpm_supply) {
++		/* TCPM owns high-voltage negotiation on this port. */
++		ret = bq25890_field_write(bq, F_HVDCP_EN, 0);
++		if (ret)
++			return ret;
++		ret = bq25890_field_write(bq, F_MAXC_EN, 0);
++		if (ret)
++			return ret;
++	}
++
 +	/* Run D+/D- detection in hardware when requested (e.g. Xiaomi
 +	 * spes boards set ti,enable-auto-dpdm); the result lands in
 +	 * VBUS_STAT and is reported via POWER_SUPPLY_PROP_USB_TYPE. */
@@ -118,12 +201,21 @@ Subject: [PATCH] Report the charger type on the BQ25890 family
 +			dev_dbg(bq->dev, "Enabling auto DPDM failed %d\n", ret);
 +			return ret;
 +		}
-+	}
-+
+ 	}
+ 
  	/* initialize currents/voltages and other parameters */
- 	ret = bq25890_rw_init_data(bq);
- 	if (ret)
-@@ -1003,6 +1064,7 @@
+@@ -975,6 +1097,10 @@
+ 		dev_dbg(bq->dev, "Get state failed %d\n", ret);
+ 		return ret;
+ 	}
++
++	ret = bq25890_apply_port_limit(bq, &bq->state);
++	if (ret)
++		return ret;
+ 
+ 	/* Configure ADC for continuous conversions when charging */
+ 	ret = bq25890_field_write(bq, F_CONV_RATE, bq->state.online && !bq->state.hiz);
+@@ -1003,6 +1129,7 @@
  	POWER_SUPPLY_PROP_VOLTAGE_NOW,
  	POWER_SUPPLY_PROP_CURRENT_NOW,
  	POWER_SUPPLY_PROP_TEMP,
@@ -131,7 +223,7 @@ Subject: [PATCH] Report the charger type on the BQ25890 family
  };
  
  static char *bq25890_charger_supplied_to[] = {
-@@ -1011,6 +1073,10 @@
+@@ -1011,6 +1138,10 @@
  
  static const struct power_supply_desc bq25890_power_supply_desc = {
  	.type = POWER_SUPPLY_TYPE_USB,
@@ -142,18 +234,23 @@ Subject: [PATCH] Report the charger type on the BQ25890 family
  	.properties = bq25890_power_supply_props,
  	.num_properties = ARRAY_SIZE(bq25890_power_supply_props),
  	.get_property = bq25890_power_supply_get_property,
-@@ -1294,6 +1360,10 @@
- 
- 	switch (id) {
- 	case BQ25890_ID:
-+		bq->chip_version = BQ25890;
-+		break;
-+
-+	case 1:
+@@ -1297,6 +1428,15 @@
  		bq->chip_version = BQ25890;
  		break;
  
-@@ -1442,6 +1512,7 @@
++	case 1:
++		bq->chip_version = BQ25890;
++		break;
++
++	/* Xiaomi's BQ2589X reports part number 4; same register map */
++	case 4:
++		bq->chip_version = BQ25890;
++		break;
++
+ 	/* BQ25892 and BQ25896 share same ID 0 */
+ 	case BQ25896_ID:
+ 		switch (rev) {
+@@ -1442,6 +1582,7 @@
  
  	init->ilim_en = device_property_read_bool(bq->dev, "ti,use-ilim-pin");
  	init->boostf = device_property_read_bool(bq->dev, "ti,boost-low-freq");
@@ -161,3 +258,27 @@ Subject: [PATCH] Report the charger type on the BQ25890 family
  
  	return 0;
  }
+@@ -1497,6 +1638,15 @@
+ 	ret = bq25890_fw_probe(bq);
+ 	if (ret < 0)
+ 		return dev_err_probe(dev, ret, "reading device properties\n");
++
++	if (device_is_compatible(dev, "ti,bq2589x-1") &&
++	    device_property_present(dev, "power-supplies")) {
++		bq->tcpm_supply = devm_power_supply_get_by_reference(dev, "power-supplies");
++		if (IS_ERR(bq->tcpm_supply))
++			return PTR_ERR(bq->tcpm_supply);
++		if (!bq->tcpm_supply)
++			return -EPROBE_DEFER;
++	}
+ 
+ 	ret = bq25890_hw_init(bq);
+ 	if (ret < 0) {
+@@ -1642,6 +1792,7 @@
+ 	{ .compatible = "ti,bq25892", },
+ 	{ .compatible = "ti,bq25895", },
+ 	{ .compatible = "ti,bq25896", },
++	{ .compatible = "ti,bq2589x-1", },
+ 	{ },
+ };
+ MODULE_DEVICE_TABLE(of, bq25890_of_match);

@@ -8,13 +8,6 @@
     hash = "sha256-ksOv5kp6T91M/0/hcormobDWOkXJ6ilLzZUeb0DSq7c=";
   };
 
-  tapas = fetchFromGitHub {
-    owner = "Sype0";
-    repo = "pmos-tapas";
-    rev = "5dee84cc5d7939a1042cf9daf2a21e67ab5c3579";
-    hash = "sha256-d/MS39pr4HxhvgKN7tHzDchsDXUzKzJW8insm2SG19k=";
-  };
-
   ath10k = fetchFromGitLab {
     owner = "kernel-firmware";
     repo = "linux-firmware";

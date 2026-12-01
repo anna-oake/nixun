@@ -4,15 +4,24 @@
   cpio,
   python3,
   llvmPackages,
-  tapas,
+  fetchurl,
   uboot,
   deviceTree,
 }:
 
+let
+  # Android 12 writes the 4 KiB unsigned signature block used by Xun's boot image.
+  mkbootimg = fetchurl {
+    name = "mkbootimg-android-12.py";
+    url = "https://android.googlesource.com/platform/system/tools/mkbootimg/+/refs/tags/android-12.0.0_r1/mkbootimg.py?format=TEXT";
+    hash = "sha256-Ko0F00EQ9mxGNmj0P8gSzi5G5mRZw0fqrbCAJx32mqg=";
+    downloadToTemp = true;
+    postFetch = ''base64 --decode "$downloadedFile" > "$out"'';
+  };
+in
 stdenvNoCC.mkDerivation {
   name = "xun-uboot-android-image";
-  src = tapas;
-  patches = [ ./abl-handoff.patch ];
+  src = ./shim;
   dontConfigure = true;
 
   nativeBuildInputs = [
@@ -48,10 +57,10 @@ stdenvNoCC.mkDerivation {
        fb_scanout <= 0x$fb_size && fb_scanout % 16 == 0 && 0x$fb_base % 16 == 0 ))
 
     clang --target=aarch64-linux-gnu -DFB_BASE="0x$fb_base" -DFB_WIDTH="$fb_width" \
-      -DFB_STRIDE="$fb_stride" -DFB_SIZE="$fb_scanout" -c shim/start.S -o shim.o
-    ld.lld -T shim/shim.ld shim.o -o shim.elf
+      -DFB_STRIDE="$fb_stride" -DFB_SIZE="$fb_scanout" -c start.S -o shim.o
+    ld.lld -T shim.ld shim.o -o shim.elf
     llvm-objcopy -O binary shim.elf shim.bin
-    python3 scripts/pack-shim.py shim.bin xun.dtb ${uboot}/u-boot-nodtb.bin payload
+    python3 pack-shim.py shim.bin xun.dtb ${uboot}/u-boot-nodtb.bin payload
 
     mkdir -m0755 empty-root
     touch -d @1 empty-root
@@ -63,8 +72,7 @@ stdenvNoCC.mkDerivation {
   installPhase = ''
     runHook preInstall
     mkdir "$out"
-    # Tapas' mkbootimg keeps the legacy v4 signature field in unsigned images.
-    python3 scripts/mkbootimg.py --header_version 4 \
+    python3 ${mkbootimg} --header_version 4 \
       --kernel payload --ramdisk empty.cpio.gz \
       --os_version 13.0.0 --os_patch_level 2026-10 \
       --cmdline "" --output "$out/boot.img"
