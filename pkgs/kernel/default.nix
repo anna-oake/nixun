@@ -45,9 +45,9 @@ buildLinux {
     ./cameras.patch
     ./poweroff.patch
     "${xun}/build/patches/bq2589x-id.patch"
-    "${xun}/build/patches/bq2589x-quickcharge.patch"
+    ./sc2150-board.patch
+    ./bq2589x-tcpm.patch
     ./wcn3990-bluetooth.patch
-    "${xun}/build/patches/wusb3801-typec-psy.patch"
   ];
   extraMeta.platforms = [ "aarch64-linux" ];
 }

@@ -26,7 +26,7 @@ nixun.inputs.nixpkgs.follows = "nixpkgs";
 
 U-Boot reads the tablet’s factory Wi-Fi and Bluetooth addresses from `/wlan/wlan_mac.bin` and `/wlan/bt_mac.bin` on the Xiaomi `persist` partition. If either address is missing or invalid, that radio uses a stable, locally administered address derived from `networking.hostName`. Give each tablet a unique hostname. Existing installations need the updated boot image to read the factory addresses. Check any DHCP reservation when switching to the factory Wi-Fi address.
 
-The module configures the board kernel, per-generation device tree, early firmware, ALSA UCM profile, and Qualcomm DSP services for Wi-Fi. It enables Mesa graphics and Bluetooth by default and defaults to USB peripheral mode. USB Power Delivery support is incomplete.
+The module configures the board kernel, per-generation device tree, early firmware, ALSA UCM profile, and Qualcomm DSP services for Wi-Fi. It enables Mesa graphics and Bluetooth by default and defaults to USB peripheral mode. The board configures the Southchip SC2150 for sink-only USB PD through Linux TCPM. Its stock sink profiles are 5 V and 9 V at up to 2 A. The BQ2589X charger follows the port current limit.
 
 The GC08A3 rear camera and GC05A2 front camera are available through V4L2 and libcamera. `iio-sensor-proxy` exposes the accelerometer and estimates ambient light using brief front-camera samples while a client claims the light sensor. The estimate depends on what the camera sees and sampling pauses while another application holds the camera.
 
