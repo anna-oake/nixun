@@ -1,3 +1,4 @@
+# Built from pmos-tapas, the Xun board port and nixun settings by nixun, 2026-12-01.
 CONFIG_LOCALVERSION="-xun"
 # CONFIG_LOCALVERSION_AUTO is not set
 CONFIG_SYSVIPC=y

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// Modified by nixun for DAPM speaker power sequencing, 2026-12-01.
 /*
  * Foursemi FS1815 smart speaker amplifier (I2C).
  *

@@ -2,6 +2,7 @@
 // Copyright (c) 2026 FIXME
 // Generated with linux-mdss-dsi-panel-driver-generator from vendor device tree:
 //   Copyright (c) 2013, The Linux Foundation. All rights reserved. (FIXME)
+// Modified by nixun for Xun backlight control, 2026-12-01.
 
 #include <linux/backlight.h>
 #include <linux/workqueue.h>

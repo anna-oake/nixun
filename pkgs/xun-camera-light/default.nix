@@ -1,4 +1,5 @@
 {
+  lib,
   stdenv,
   pkg-config,
   libcamera,
@@ -22,8 +23,12 @@ stdenv.mkDerivation {
   installPhase = ''
     runHook preInstall
     install -Dm755 xun-camera-light "$out/bin/xun-camera-light"
+    install -Dm644 ${../../LICENSE} "$out/share/licenses/xun-camera-light/COPYING"
     runHook postInstall
   '';
 
-  meta.mainProgram = "xun-camera-light";
+  meta = {
+    license = lib.licenses.gpl2Only;
+    mainProgram = "xun-camera-light";
+  };
 }

@@ -1,4 +1,8 @@
+From: SCOS100 <hsc100zz@gmail.com>
 Subject: ASoC: support SM6225 audio and WCD937x capture runtime PM
+
+SM6225 SoundWire and LPASS setup by SCOS100. nixun combined it with
+the WCD937x capture runtime PM changes on 2026-12-01.
 
 --- a/drivers/soundwire/qcom.c
 +++ b/drivers/soundwire/qcom.c

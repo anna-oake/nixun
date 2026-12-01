@@ -30,14 +30,14 @@ The module configures the board kernel, per-generation device tree, early firmwa
 
 The GC08A3 rear camera and GC05A2 front camera are available through V4L2 and libcamera. `iio-sensor-proxy` exposes the accelerometer and estimates ambient light using brief front-camera samples while a client claims the light sensor. The estimate depends on what the camera sees and sampling pauses while another application holds the camera.
 
-Nixun uses the Novatek NT36532 touchscreen and native modesetting on the M84 36 02 0A panel. Set
+nixun uses the Novatek NT36532 touchscreen and native modesetting on the M84 36 02 0A panel. Set
 `hardware.redmi-pad-se.useFirmwareFramebuffer = true` for a recovery console
 if native modesetting gives corrupt or blank output. This mode keeps the
 firmware display setup and rotates the text console 180°.
 
 ## Kernel sources
 
-The [kernel package](pkgs/kernel/default.nix) builds Linux 7.4-rc5. Edit the tablet’s [device tree, panel, amplifier, fuel gauge and configuration](pkgs/kernel/board) directly. These files include Nixun’s changes to the [pinned Xun board port](https://github.com/xushengfeng/redmi_pad_se_xun_linux/tree/f25fba528aa352b3706bba363c5b05444e03ebe8). The Novatek touchscreen is a [separate kernel module](pkgs/nt36532).
+The [kernel package](pkgs/kernel/default.nix) builds Linux 7.4-rc5. Edit the tablet’s [device tree, panel, amplifier, fuel gauge and configuration](pkgs/kernel/board) directly. These files include nixun’s changes to the [pinned Xun board port](https://github.com/xushengfeng/redmi_pad_se_xun_linux/tree/f25fba528aa352b3706bba363c5b05444e03ebe8). The Novatek touchscreen is a [separate kernel module](pkgs/nt36532).
 
 The kernel starts from the checked-in [xun_defconfig](pkgs/kernel/board/xun_defconfig). The [board package](pkgs/kernel/board/default.nix) adds it and the board sources to the Linux tree. Changes to existing Linux subsystems live in [patches](pkgs/kernel/patches). Each upstream source file is modified by at most one patch.
 
@@ -133,3 +133,16 @@ Android boot partition alone. Updates to U-Boot itself still require
 rebuilding and flashing `xunBootImage`. The SM6225 U-Boot port reserves
 128 MiB each for loading the kernel and initrd; keep each boot file within
 that size when customizing the host.
+
+## Licensing
+
+nixun’s original packaging and code are licensed under [GPL-2.0-only](LICENSE)
+unless a file specifies another license. The camera light driver is GPL-2.0-or-later so it can be
+built into the GPLv3 iio-sensor-proxy executable. Vendored
+sources and patched upstream files retain their respective licenses and
+copyright notices.
+
+The repository license covers the firmware extraction recipe. Xiaomi OTA
+payloads and the vendor amplifier presets embedded in the FS1815 driver have
+separate provenance. We have not verified permission to redistribute those
+assets in binary caches or release images.

@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
+/* Adapted from pmos-tapas by nixun for the Xun framebuffer and U-Boot handoff, 2026-12-01. */
 /*
  * Xiaomi's Android bootloader (ABL) enters this arm64 Image with its
  * device tree in x0. pack-shim.py places a descriptor at 0x1000, the

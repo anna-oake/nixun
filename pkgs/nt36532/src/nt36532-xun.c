@@ -2,6 +2,7 @@
 /*
  * NT36532 touchscreen for the Redmi Pad SE. Protocol based on Novatek's
  * GPLv2 driver in Xiaomi's ruan-u-oss tree, copyright 2010-2022 Novatek, Inc.
+ * nixun adapted the driver for Xun, last modified 2026-12-01.
  */
 #include <drm/drm_panel.h>
 #include <linux/delay.h>

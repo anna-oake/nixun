@@ -1,4 +1,8 @@
+From: SCOS100 <hsc100zz@gmail.com>
 Subject: power: supply: bq25890: support the Xun charger and TCPM input limit
+
+Charger detection by SCOS100. nixun incorporated the BQ2589X part ID
+from xushengfeng’s Xun port and TCPM input limit support on 2026-12-01.
 
 --- a/Documentation/devicetree/bindings/power/supply/bq25890.yaml
 +++ b/Documentation/devicetree/bindings/power/supply/bq25890.yaml
