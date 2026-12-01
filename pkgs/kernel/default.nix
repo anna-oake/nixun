@@ -37,6 +37,7 @@ buildLinux {
     ./board-integration.patch
     ./board-hardware.patch
     ./panel-m84-36-backlight.patch
+    ./fastrpc-suspend.patch
     ./fs1815-dapm.patch
     ./wcd937x-capture-runtime-pm.patch
     ./iris-sm6225.patch

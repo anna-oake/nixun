@@ -46,6 +46,7 @@ in
 
             ${if cfg.useFirmwareFramebuffer then ''
               &mdss { status = "disabled"; };
+              &panel { status = "disabled"; };
               &dispcc { status = "disabled"; };
             '' else ''
               &framebuffer0 { status = "disabled"; };

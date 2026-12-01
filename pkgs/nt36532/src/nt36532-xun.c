@@ -3,6 +3,7 @@
  * NT36532 touchscreen for the Redmi Pad SE. Protocol based on Novatek's
  * GPLv2 driver in Xiaomi's ruan-u-oss tree, copyright 2010-2022 Novatek, Inc.
  */
+#include <drm/drm_panel.h>
 #include <linux/delay.h>
 #include <linux/firmware.h>
 #include <linux/gpio/consumer.h>
@@ -10,6 +11,7 @@
 #include <linux/input/touchscreen.h>
 #include <linux/interrupt.h>
 #include <linux/module.h>
+#include <linux/pm.h>
 #include <linux/property.h>
 #include <linux/regulator/consumer.h>
 #include <linux/spi/spi.h>
@@ -34,6 +36,9 @@ struct nvt_ts {
 	struct spi_device *spi;
 	struct gpio_desc *reset;
 	struct input_dev *input;
+	const struct firmware *firmware;
+	struct drm_panel_follower follower;
+	bool running;
 	struct touchscreen_properties properties;
 	u8 *tx;
 	u8 *rx;
@@ -274,10 +279,78 @@ static irqreturn_t nvt_irq(int irq, void *data)
 	return IRQ_HANDLED;
 }
 
+static void nvt_release_firmware(void *data)
+{
+	struct nvt_ts *ts = data;
+
+	release_firmware(ts->firmware);
+}
+
+static void nvt_stop(struct nvt_ts *ts)
+{
+	if (!ts->running)
+		return;
+
+	disable_irq(ts->spi->irq);
+	input_mt_sync_frame(ts->input);
+	input_sync(ts->input);
+	gpiod_set_value_cansleep(ts->reset, 1);
+	ts->running = false;
+}
+
+static int nvt_start(struct nvt_ts *ts)
+{
+	int ret;
+
+	ret = nvt_check_id(ts);
+	if (!ret)
+		ret = nvt_upload(ts, ts->firmware);
+	if (ret)
+		return dev_err_probe(&ts->spi->dev, ret, "cannot start touchscreen firmware\n");
+
+	enable_irq(ts->spi->irq);
+	ts->running = true;
+	return 0;
+}
+
+static int nvt_panel_enabled(struct drm_panel_follower *follower)
+{
+	return nvt_start(container_of(follower, struct nvt_ts, follower));
+}
+
+static int nvt_panel_disabling(struct drm_panel_follower *follower)
+{
+	nvt_stop(container_of(follower, struct nvt_ts, follower));
+	return 0;
+}
+
+static const struct drm_panel_follower_funcs nvt_panel_funcs = {
+	.panel_enabled = nvt_panel_enabled,
+	.panel_disabling = nvt_panel_disabling,
+};
+
+/* Firmware framebuffer mode has no native panel to sequence us. */
+static int nvt_suspend(struct device *dev)
+{
+	struct nvt_ts *ts = dev_get_drvdata(dev);
+
+	if (!ts->follower.panel)
+		nvt_stop(ts);
+	return 0;
+}
+
+static int nvt_resume(struct device *dev)
+{
+	struct nvt_ts *ts = dev_get_drvdata(dev);
+
+	return ts->follower.panel ? 0 : nvt_start(ts);
+}
+
+static DEFINE_SIMPLE_DEV_PM_OPS(nvt_pm_ops, nvt_suspend, nvt_resume);
+
 static int nvt_probe(struct spi_device *spi)
 {
 	struct device *dev = &spi->dev;
-	const struct firmware *firmware;
 	const char *firmware_name = NVT_FIRMWARE;
 	struct nvt_ts *ts;
 	struct input_dev *input;
@@ -290,6 +363,7 @@ static int nvt_probe(struct spi_device *spi)
 	if (!ts)
 		return -ENOMEM;
 	ts->spi = spi;
+	spi_set_drvdata(spi, ts);
 	ts->tx = devm_kmalloc(dev, NVT_TRANSFER + 1, GFP_KERNEL);
 	ts->rx = devm_kmalloc(dev, NVT_FRAME + 2, GFP_KERNEL);
 	if (!ts->tx || !ts->rx)
@@ -302,17 +376,13 @@ static int nvt_probe(struct spi_device *spi)
 	if (IS_ERR(ts->reset))
 		return dev_err_probe(dev, PTR_ERR(ts->reset), "cannot acquire reset GPIO\n");
 
-	ret = nvt_check_id(ts);
-	if (ret)
-		return dev_err_probe(dev, ret, "cannot identify NT36532\n");
 	device_property_read_string(dev, "firmware-name", &firmware_name);
-	ret = request_firmware(&firmware, firmware_name, dev);
+	ret = request_firmware(&ts->firmware, firmware_name, dev);
 	if (ret)
 		return dev_err_probe(dev, ret, "cannot load touchscreen firmware\n");
-	ret = nvt_upload(ts, firmware);
-	release_firmware(firmware);
+	ret = devm_add_action_or_reset(dev, nvt_release_firmware, ts);
 	if (ret)
-		return dev_err_probe(dev, ret, "cannot start touchscreen firmware\n");
+		return ret;
 
 	input = devm_input_allocate_device(dev);
 	if (!input)
@@ -330,11 +400,16 @@ static int nvt_probe(struct spi_device *spi)
 	if (ret)
 		return ret;
 	ret = devm_request_threaded_irq(dev, spi->irq, NULL, nvt_irq,
-					IRQF_ONESHOT, dev_name(dev), ts);
+					IRQF_ONESHOT | IRQF_NO_AUTOEN, dev_name(dev), ts);
 	if (ret)
 		return dev_err_probe(dev, ret, "cannot request touchscreen interrupt\n");
 
-	dev_info(dev, "NT36532 touch firmware started\n");
+	ts->follower.funcs = &nvt_panel_funcs;
+	ret = devm_drm_panel_add_follower(dev, &ts->follower);
+	if (ret == -ENODEV)
+		return nvt_start(ts);
+	if (ret)
+		return dev_err_probe(dev, ret, "cannot follow display panel\n");
 	return 0;
 }
 
@@ -354,6 +429,7 @@ static struct spi_driver nvt_driver = {
 	.driver = {
 		.name = "nt36532-xun",
 		.of_match_table = nvt_of_match,
+		.pm = pm_sleep_ptr(&nvt_pm_ops),
 	},
 	.probe = nvt_probe,
 	.id_table = nvt_ids,

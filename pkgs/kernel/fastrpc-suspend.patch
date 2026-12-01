@@ -1,0 +1,22 @@
+Subject: misc: fastrpc: preserve pending userspace calls across suspend
+
+The sensor listener keeps an invocation outstanding while idle. Let the
+freezer park that waiter in place. Restarting its ioctl submits a second
+invocation while the DSP still owns the original one.
+
+Related upstream discussion of interrupted invocations:
+https://lore.kernel.org/r/20261117-interrupted-invoke-v4-v4-3-2320a8a7eda2@oss.qualcomm.com
+
+--- a/drivers/misc/fastrpc.c
++++ b/drivers/misc/fastrpc.c
+@@ -1328,7 +1328,9 @@
+ 		if (!wait_for_completion_timeout(&ctx->work, 10 * HZ))
+ 			err = -ETIMEDOUT;
+ 	} else {
+-		err = wait_for_completion_interruptible(&ctx->work);
++		/* Freezing must preserve the RPC already submitted to the DSP. */
++		err = wait_for_completion_state(&ctx->work,
++						TASK_INTERRUPTIBLE | TASK_FREEZABLE);
+ 	}
+ 
+ 	return err;
